@@ -9,6 +9,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod alloc;
+pub mod arc;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
@@ -16,6 +17,7 @@ mod raw_vec;
 mod vec;
 
 pub use alloc::Alloc;
+pub use arc::{Arc, Weak as ArcWeak};
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
 pub use raw_vec::ReserveError;
