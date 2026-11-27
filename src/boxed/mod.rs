@@ -19,7 +19,7 @@
 //!   `Box::into_unsized(b, |p| p as *mut dyn Trait)`.
 //!
 //! Allocation and deallocation go through the same over-alignment scheme as
-//! [`crate::raw_vec::RawVec`], so `Box` and `Vec` can hand buffers to each
+//! the crate-internal `RawVec`, so `Box` and `Vec` can hand buffers to each
 //! other.
 
 use core::borrow::{Borrow, BorrowMut};

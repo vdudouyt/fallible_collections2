@@ -10,8 +10,8 @@
 
 pub mod alloc;
 pub mod arc;
-mod btree;
 pub mod boxed;
+mod btree;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
