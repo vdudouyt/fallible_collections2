@@ -6,7 +6,7 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use fallible_collections2::{Alloc, ReserveError, Vec};
+use fallible_collections2::{Alloc, Arc, ReserveError, Vec};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 static FAIL_NEXT: AtomicBool = AtomicBool::new(false);
@@ -277,4 +277,119 @@ fn push_within_capacity_and_from_fn_in() {
 
     let squares = Vec::<usize>::from_fn_in(5, |i| i * i, Alloc::SYSTEM).unwrap();
     assert_eq!(squares.as_slice(), &[0, 1, 4, 9, 16]);
+}
+
+#[test]
+fn arc_new_reports_allocation_failure() {
+    let _guard = reset();
+    FAIL_NEXT.store(true, Ordering::SeqCst);
+
+    assert_eq!(
+        Arc::<u64>::new_in(42, MOCK).err(),
+        Some(ReserveError::AllocationFailed)
+    );
+
+    FAIL_NEXT.store(false, Ordering::SeqCst);
+    let a = Arc::new_in(42u64, MOCK).unwrap();
+    assert_eq!(*a, 42);
+    drop(a);
+    assert_eq!(FREES.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn arc_clone_is_infallible_and_does_not_allocate() {
+    let _guard = reset();
+
+    let a = Arc::new_in(1u64, MOCK).unwrap();
+    let allocs = ALLOCS.load(Ordering::SeqCst);
+    let b = a.clone();
+    assert_eq!(ALLOCS.load(Ordering::SeqCst), allocs);
+    assert_eq!(Arc::strong_count(&a), 2);
+    drop(b);
+    drop(a);
+    assert_eq!(FREES.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn arc_make_mut_failure_leaves_shared_arc_usable() {
+    let _guard = reset();
+
+    let mut a = Arc::new_in(1i32, MOCK).unwrap();
+    let b = a.clone();
+
+    FAIL_NEXT.store(true, Ordering::SeqCst);
+    assert_eq!(
+        Arc::<i32>::make_mut(&mut a).unwrap_err(),
+        ReserveError::AllocationFailed
+    );
+    assert_eq!(*a, 1);
+    assert_eq!(Arc::strong_count(&a), 2);
+
+    drop(b);
+    FAIL_NEXT.store(false, Ordering::SeqCst);
+    *Arc::<i32>::make_mut(&mut a).unwrap() = 5;
+    assert_eq!(*a, 5);
+}
+
+#[test]
+fn arc_make_mut_weak_branch_failure_restores_state() {
+    let _guard = reset();
+
+    let mut a = Arc::new_in(7i32, MOCK).unwrap();
+    let weak = Arc::downgrade(&a);
+
+    // Unique strong reference, but an extra weak reference forces the
+    // "steal the data" path. A failed allocation must restore the strong
+    // count so the original Arc stays valid.
+    FAIL_NEXT.store(true, Ordering::SeqCst);
+    assert_eq!(
+        Arc::<i32>::make_mut(&mut a).unwrap_err(),
+        ReserveError::AllocationFailed
+    );
+    assert_eq!(*a, 7);
+    assert_eq!(Arc::strong_count(&a), 1);
+    assert_eq!(*weak.upgrade().unwrap(), 7);
+
+    FAIL_NEXT.store(false, Ordering::SeqCst);
+    *Arc::<i32>::make_mut(&mut a).unwrap() = 8;
+    assert_eq!(*a, 8);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn arc_overaligned_payload_is_aligned_and_freed() {
+    let _guard = reset();
+
+    #[repr(align(256))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Aligned(u64);
+
+    let a = Arc::new_in(Aligned(7), MOCK).unwrap();
+    assert_eq!(Arc::as_ptr(&a) as usize % 256, 0);
+    assert_eq!(*a, Aligned(7));
+    drop(a);
+    assert_eq!(FREES.load(Ordering::SeqCst), 1);
+
+    let s = Arc::<[Aligned]>::from_slice_in(&[Aligned(1), Aligned(2)], MOCK).unwrap();
+    assert_eq!(s.as_ptr() as usize % 256, 0);
+    assert_eq!(&s[..], &[Aligned(1), Aligned(2)]);
+    drop(s);
+    // One Arc allocation for `a`, plus the temporary Vec and the final Arc
+    // allocations from `from_slice_in`.
+    assert_eq!(FREES.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn arc_slice_construction_reports_allocation_failure() {
+    let _guard = reset();
+    FAIL_NEXT.store(true, Ordering::SeqCst);
+
+    assert_eq!(
+        Arc::<[u32]>::from_slice_in(&[1, 2, 3], MOCK).err(),
+        Some(ReserveError::AllocationFailed)
+    );
+
+    FAIL_NEXT.store(false, Ordering::SeqCst);
+    let a = Arc::<[u32]>::from_slice_in(&[1, 2, 3], MOCK).unwrap();
+    assert_eq!(&a[..], [1, 2, 3]);
 }

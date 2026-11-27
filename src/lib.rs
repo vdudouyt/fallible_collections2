@@ -9,10 +9,12 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod alloc;
+mod arc;
 mod raw_vec;
 mod vec;
 
 pub use alloc::Alloc;
+pub use arc::{Arc, Weak};
 pub use raw_vec::ReserveError;
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
 
