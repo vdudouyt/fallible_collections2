@@ -10,6 +10,7 @@
 
 pub mod alloc;
 pub mod arc;
+mod btree;
 pub mod boxed;
 mod hash;
 pub mod hash_map;
@@ -22,12 +23,24 @@ pub mod vec_deque;
 pub use alloc::Alloc;
 pub use arc::{Arc, Weak as ArcWeak};
 pub use boxed::{Box, BoxedArrayIntoIter};
+pub use btree::{
+    BTreeMap, Entry, InsertError, OccupiedEntry, OccupiedError, UnorderedKeyError, VacantEntry,
+};
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
 pub use raw_vec::ReserveError;
 pub use rc::{Rc, Weak};
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
 pub use vec_deque::VecDeque;
+
+/// Fallible B-tree map (module form, mirroring `std::collections::btree_map`).
+pub mod btree_map {
+    pub use crate::btree::{
+        BTreeMap, Cursor, CursorMut, CursorMutKey, Entry, ExtractIf, InsertError, IntoIter,
+        IntoKeys, IntoValues, Iter, IterMut, Keys, OccupiedEntry, OccupiedError, Range, RangeMut,
+        UnorderedKeyError, VacantEntry, Values, ValuesMut,
+    };
+}
 
 /// Convenience alias for results produced by this crate's fallible
 /// collections.

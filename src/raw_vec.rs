@@ -48,6 +48,91 @@ impl ReserveError {
 /// Alignment guaranteed by C `malloc`/`realloc`.
 const MALLOC_ALIGN: usize = align_of::<libc::max_align_t>();
 
+/// Allocates `size` bytes aligned to `align` using the C-style [`Alloc`].
+///
+/// This is the building block used by containers (such as the B-tree nodes)
+/// that do not own a [`RawVec`]. For alignments above C `malloc`'s guaranteed
+/// alignment the allocation is over-allocated and a header stores the base
+/// pointer, so that [`dealloc_bytes`] can free it knowing only the alignment.
+pub(crate) fn alloc_bytes(
+    alloc: Alloc,
+    size: usize,
+    align: usize,
+) -> Result<NonNull<u8>, ReserveError> {
+    debug_assert!(size > 0);
+    debug_assert!(align.is_power_of_two());
+
+    if align <= MALLOC_ALIGN {
+        if size > isize::MAX as usize {
+            return Err(ReserveError::CapacityOverflow);
+        }
+        // SAFETY: `size` is non-zero.
+        let raw = unsafe { alloc.alloc(size) };
+        if raw.is_null() {
+            return Err(ReserveError::AllocationFailed);
+        }
+        // SAFETY: non-null and `malloc` provides `MALLOC_ALIGN` alignment.
+        return Ok(unsafe { NonNull::new_unchecked(raw.cast::<u8>()) });
+    }
+
+    let total = size
+        .checked_add(align)
+        .and_then(|n| n.checked_add(HEADER))
+        .ok_or(ReserveError::CapacityOverflow)?;
+    if total > isize::MAX as usize {
+        return Err(ReserveError::CapacityOverflow);
+    }
+
+    // SAFETY: `total` is non-zero.
+    let base = unsafe { alloc.alloc(total) };
+    if base.is_null() {
+        return Err(ReserveError::AllocationFailed);
+    }
+    let base_addr = base as usize;
+    let start = match base_addr
+        .checked_add(HEADER)
+        .and_then(|n| n.checked_add(align - 1))
+    {
+        Some(start) => start,
+        None => {
+            // SAFETY: `base` is a live allocation.
+            unsafe { alloc.dealloc(base) };
+            return Err(ReserveError::CapacityOverflow);
+        }
+    };
+    let data_addr = start & !(align - 1);
+    let data = data_addr as *mut u8;
+
+    // SAFETY: `data - HEADER >= base`, and the write is unaligned-safe.
+    unsafe {
+        let header = data.cast::<*mut c_void>().sub(1);
+        ptr::write_unaligned(header, base);
+    }
+    // SAFETY: non-null and aligned by construction.
+    Ok(unsafe { NonNull::new_unchecked(data) })
+}
+
+/// Frees an allocation produced by [`alloc_bytes`].
+///
+/// # Safety
+///
+/// `ptr` must come from [`alloc_bytes`] with the same `alloc` and `align`, and
+/// must not have been freed before.
+pub(crate) unsafe fn dealloc_bytes(alloc: Alloc, ptr: NonNull<u8>, align: usize) {
+    debug_assert!(align.is_power_of_two());
+    if align <= MALLOC_ALIGN {
+        // SAFETY: guaranteed by the caller.
+        unsafe { alloc.dealloc(ptr.as_ptr().cast()) };
+    } else {
+        // SAFETY: `ptr - HEADER` holds the base pointer written by
+        // `alloc_bytes`.
+        let header = unsafe { ptr.as_ptr().cast::<*mut c_void>().sub(1) };
+        let base = unsafe { ptr::read_unaligned(header) };
+        // SAFETY: `base` is the live allocation.
+        unsafe { alloc.dealloc(base) };
+    }
+}
+
 /// Bytes reserved in front of an over-aligned allocation to store its base
 /// pointer (needed because deallocation is size-free).
 const HEADER: usize = size_of::<*mut c_void>();
