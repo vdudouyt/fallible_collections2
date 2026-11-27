@@ -17,6 +17,7 @@ pub mod hash_set;
 mod raw_vec;
 mod rc;
 mod vec;
+pub mod vec_deque;
 
 pub use alloc::Alloc;
 pub use arc::{Arc, Weak as ArcWeak};
@@ -26,6 +27,7 @@ pub use hash_set::HashSet;
 pub use raw_vec::ReserveError;
 pub use rc::{Rc, Weak};
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
+pub use vec_deque::VecDeque;
 
 /// Convenience alias for results produced by this crate's fallible
 /// collections.
