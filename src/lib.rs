@@ -10,10 +10,12 @@
 
 pub mod alloc;
 mod raw_vec;
+mod rc;
 mod vec;
 
 pub use alloc::Alloc;
 pub use raw_vec::ReserveError;
+pub use rc::{Rc, Weak};
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
 
 /// Convenience alias for results produced by this crate's fallible
