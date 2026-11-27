@@ -9,10 +9,12 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod alloc;
+mod boxed;
 mod raw_vec;
 mod vec;
 
 pub use alloc::Alloc;
+pub use boxed::{Box, BoxedArrayIntoIter};
 pub use raw_vec::ReserveError;
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
 

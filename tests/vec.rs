@@ -1115,10 +1115,9 @@ fn test_splice_forget() {
 }
 
 #[test]
-#[cfg(any())] // deferred/excluded: see tests/EXCLUSIONS.md
 fn test_into_boxed_slice() {
     let xs = vec![1, 2, 3];
-    let ys = xs.into_boxed_slice();
+    let ys = xs.into_boxed_slice().unwrap();
     assert_eq!(&*ys, [1, 2, 3]);
 }
 

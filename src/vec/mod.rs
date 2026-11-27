@@ -14,6 +14,7 @@ use core::ptr::{self, NonNull};
 use core::slice::{self, SliceIndex};
 
 use crate::alloc::Alloc;
+use crate::boxed::Box;
 use crate::raw_vec::{RawVec, ReserveError};
 
 mod drain;
@@ -543,6 +544,23 @@ impl<T> Vec<T> {
         }
     }
 
+    /// Converts the vector into a boxed slice, discarding excess capacity.
+    ///
+    /// Unlike std this is fallible: shrinking the buffer may need to
+    /// reallocate, and allocation failure is reported as an error. On error
+    /// the vector is dropped normally.
+    pub fn into_boxed_slice(mut self) -> Result<Box<[T]>, ReserveError> {
+        self.buf.shrink_to_fit(self.len)?;
+        let me = mem::ManuallyDrop::new(self);
+        let len = me.len;
+        let ptr = me.buf.ptr();
+        let alloc = me.buf.allocator();
+        let slice = ptr::slice_from_raw_parts_mut(ptr, len);
+        // SAFETY: the buffer holds exactly `len` initialized elements, and
+        // ownership of the allocation is transferred to the box.
+        Ok(unsafe { Box::from_raw_in(slice, alloc) })
+    }
+
     /// Consumes the vector and returns a mutable slice backed by its buffer.
     pub fn leak(&mut self) -> &mut [T] {
         let len = self.len;
@@ -556,9 +574,6 @@ impl<T> Vec<T> {
         // SAFETY: the allocation is leaked and remains valid for `'a`.
         unsafe { slice::from_raw_parts_mut(ptr, len) }
     }
-
-    /// Returns a mutable reference to the last element, wrapped in a
-    /// [`PeekMut`] guard, or `None` if empty.
     pub fn peek_mut(&mut self) -> Option<PeekMut<'_, T>> {
         PeekMut::new(self)
     }

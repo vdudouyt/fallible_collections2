@@ -6,7 +6,7 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use fallible_collections2::{Alloc, ReserveError, Vec};
+use fallible_collections2::{Alloc, Box, ReserveError, Vec};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 static FAIL_NEXT: AtomicBool = AtomicBool::new(false);
@@ -277,4 +277,100 @@ fn push_within_capacity_and_from_fn_in() {
 
     let squares = Vec::<usize>::from_fn_in(5, |i| i * i, Alloc::SYSTEM).unwrap();
     assert_eq!(squares.as_slice(), &[0, 1, 4, 9, 16]);
+}
+
+////////////////////////////////////////////////////////////////////////////
+// Box
+////////////////////////////////////////////////////////////////////////////
+
+#[test]
+fn box_new_failure_does_not_leak() {
+    let _guard = reset();
+    FAIL_NEXT.store(true, Ordering::SeqCst);
+
+    assert_eq!(
+        Box::new_in(1u64, MOCK).err(),
+        Some(ReserveError::AllocationFailed)
+    );
+    assert_eq!(
+        Box::<[u64]>::new_uninit_slice_in(16, MOCK).err(),
+        Some(ReserveError::AllocationFailed)
+    );
+    assert_eq!(
+        Box::<str>::from_str_in("hello", MOCK).err(),
+        Some(ReserveError::AllocationFailed)
+    );
+    assert_eq!(FREES.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn box_drop_frees_once() {
+    let _guard = reset();
+
+    let b = Box::new_in(1u64, MOCK).unwrap();
+    let frees = FREES.load(Ordering::SeqCst);
+    drop(b);
+    assert_eq!(FREES.load(Ordering::SeqCst), frees + 1);
+
+    let s = Box::<[u32]>::from_slice_in(&[1, 2, 3], MOCK).unwrap();
+    let frees = FREES.load(Ordering::SeqCst);
+    drop(s);
+    assert_eq!(FREES.load(Ordering::SeqCst), frees + 1);
+}
+
+#[test]
+fn box_clone_in_failure_preserves_source() {
+    let _guard = reset();
+
+    let source = Box::<[u32]>::from_slice_in(&[1, 2, 3], MOCK).unwrap();
+    FAIL_NEXT.store(true, Ordering::SeqCst);
+    assert_eq!(
+        source.clone_in(MOCK).err(),
+        Some(ReserveError::AllocationFailed)
+    );
+    assert_eq!(&*source, &[1, 2, 3]);
+
+    FAIL_NEXT.store(false, Ordering::SeqCst);
+    let clone = source.clone_in(MOCK).unwrap();
+    assert_eq!(&*clone, &[1, 2, 3]);
+}
+
+#[test]
+fn box_overaligned_allocation_is_aligned_and_freed() {
+    let _guard = reset();
+
+    #[repr(align(256))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Aligned(u64);
+
+    let b = Box::new_in(Aligned(7), MOCK).unwrap();
+    assert_eq!(Box::as_ptr(&b) as usize % 256, 0);
+    assert_eq!(*b, Aligned(7));
+
+    let frees = FREES.load(Ordering::SeqCst);
+    drop(b);
+    assert_eq!(FREES.load(Ordering::SeqCst), frees + 1);
+
+    let slice = [Aligned(1), Aligned(2)];
+    let s = Box::<[Aligned]>::from_slice_in(&slice, MOCK).unwrap();
+    assert_eq!(s.as_ptr() as usize % 256, 0);
+    let frees = FREES.load(Ordering::SeqCst);
+    drop(s);
+    assert_eq!(FREES.load(Ordering::SeqCst), frees + 1);
+}
+
+#[test]
+fn box_zst_never_allocates() {
+    let _guard = reset();
+
+    let b = Box::new_in((), MOCK).unwrap();
+    assert_eq!(*b, ());
+    drop(b);
+
+    let s = Box::<[()]>::from_iter_in(core::iter::repeat(()).take(100), MOCK).unwrap();
+    assert_eq!(s.len(), 100);
+    drop(s);
+
+    assert_eq!(ALLOCS.load(Ordering::SeqCst), 0);
+    assert_eq!(FREES.load(Ordering::SeqCst), 0);
 }
