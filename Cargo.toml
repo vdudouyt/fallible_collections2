@@ -5,4 +5,6 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
+hashbrown = { path = "vendor/hashbrown", features = ["rustc-internal-api"] }
 libc = "0.2"

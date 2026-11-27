@@ -9,10 +9,12 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod alloc;
+pub mod hash_map;
 mod raw_vec;
 mod vec;
 
 pub use alloc::Alloc;
+pub use hash_map::HashMap;
 pub use raw_vec::ReserveError;
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
 

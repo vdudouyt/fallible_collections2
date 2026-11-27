@@ -3,7 +3,12 @@
 //! This mirrors `alloc_mockup.rs`: a cheap-to-copy, C-style allocator. Unlike
 //! `allocator_api`, deallocation only needs the pointer (not the layout/size).
 
+use core::alloc::Layout;
 use core::ffi::c_void;
+use core::mem::{align_of, size_of};
+use core::ptr::{self, NonNull};
+
+use allocator_api2::alloc::{AllocError, Allocator};
 
 pub type MallocFn = unsafe extern "C" fn(usize) -> *mut c_void;
 pub type ReallocFn = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
@@ -76,6 +81,84 @@ impl Alloc {
     pub unsafe fn dealloc(&self, ptr: *mut c_void) {
         if !ptr.is_null() {
             unsafe { (self.free)(ptr) };
+        }
+    }
+}
+
+/// Alignment guaranteed by C `malloc`/`realloc`.
+const MALLOC_ALIGN: usize = align_of::<libc::max_align_t>();
+
+/// Bytes reserved in front of an over-aligned allocation to store its base
+/// pointer (needed because the raw [`Alloc`] API is size-free).
+const HEADER: usize = size_of::<*mut c_void>();
+
+/// Adapter that exposes the size-only [`Alloc`] through the `allocator-api2`
+/// [`Allocator`] trait used by hashbrown.
+///
+/// `allocator-api2` passes a `Layout` to `deallocate`, which is enough to know
+/// whether the allocation was padded without keeping any per-allocation state.
+unsafe impl Allocator for Alloc {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        if layout.size() == 0 {
+            // `NonNull::dangling` is aligned for `u8` only. Zero-sized requests
+            // must still honor the requested alignment.
+            // SAFETY: the address is non-zero and aligned; it is never read.
+            let ptr = unsafe { NonNull::new_unchecked(layout.align() as *mut u8) };
+            return Ok(NonNull::slice_from_raw_parts(ptr, 0));
+        }
+
+        if layout.align() <= MALLOC_ALIGN {
+            // SAFETY: `layout.size()` is non-zero.
+            let raw = unsafe { self.alloc(layout.size()) };
+            let ptr = NonNull::new(raw.cast::<u8>()).ok_or(AllocError)?;
+            return Ok(NonNull::slice_from_raw_parts(ptr, layout.size()));
+        }
+
+        // Over-allocate so we can align the returned pointer and still store
+        // the original `malloc` result in front of it.
+        let total = layout
+            .size()
+            .checked_add(layout.align() - 1)
+            .and_then(|n| n.checked_add(HEADER))
+            .ok_or(AllocError)?;
+        if total > isize::MAX as usize {
+            return Err(AllocError);
+        }
+
+        // SAFETY: `total` is non-zero.
+        let base = unsafe { self.alloc(total) };
+        if base.is_null() {
+            return Err(AllocError);
+        }
+
+        let base_addr = base as usize;
+        let start = base_addr + HEADER + layout.align() - 1;
+        let data_addr = start & !(layout.align() - 1);
+        let data = data_addr as *mut u8;
+
+        // SAFETY: `data - HEADER >= base` and the write is unaligned-safe.
+        unsafe {
+            ptr::write_unaligned(data.sub(HEADER).cast::<*mut c_void>(), base);
+        }
+        // SAFETY: `data` is non-null and aligned by construction.
+        let ptr = unsafe { NonNull::new_unchecked(data) };
+        Ok(NonNull::slice_from_raw_parts(ptr, layout.size()))
+    }
+
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        if layout.size() == 0 {
+            return;
+        }
+        if layout.align() <= MALLOC_ALIGN {
+            // SAFETY: the caller guarantees this pointer came from `allocate`.
+            unsafe { self.dealloc(ptr.as_ptr().cast()) };
+        } else {
+            // SAFETY: over-aligned allocations store their base pointer in the
+            // `HEADER` bytes before the aligned pointer.
+            let header = unsafe { ptr.as_ptr().sub(HEADER) }.cast::<*mut c_void>();
+            let base = unsafe { ptr::read_unaligned(header) };
+            // SAFETY: `base` was returned by this allocator's `malloc`.
+            unsafe { self.dealloc(base) };
         }
     }
 }
