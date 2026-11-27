@@ -290,13 +290,6 @@ where
         self.base.try_reserve(additional).map_err(reserve_error)
     }
 
-    /// Alias for [`HashMap::reserve`], matching the standard library's
-    /// `try_reserve` name.
-    #[inline]
-    pub fn try_reserve(&mut self, additional: usize) -> Result<(), ReserveError> {
-        self.reserve(additional)
-    }
-
     /// Shrinks the capacity of the map as much as possible.
     pub fn shrink_to_fit(&mut self) -> Result<(), ReserveError> {
         self.base.try_shrink_to_fit().map_err(reserve_error)
