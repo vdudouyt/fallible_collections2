@@ -14,6 +14,7 @@ mod hash;
 pub mod hash_map;
 pub mod hash_set;
 mod raw_vec;
+mod rc;
 mod vec;
 
 pub use alloc::Alloc;
@@ -21,6 +22,7 @@ pub use arc::{Arc, Weak as ArcWeak};
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
 pub use raw_vec::ReserveError;
+pub use rc::{Rc, Weak};
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
 
 /// Convenience alias for results produced by this crate's fallible
