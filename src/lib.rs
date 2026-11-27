@@ -11,10 +11,12 @@
 pub mod alloc;
 mod raw_vec;
 mod vec;
+pub mod vec_deque;
 
 pub use alloc::Alloc;
 pub use raw_vec::ReserveError;
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
+pub use vec_deque::VecDeque;
 
 /// Convenience alias for results produced by this crate's fallible
 /// collections.
