@@ -1,0 +1,21 @@
+//! Fallible ports of Rust standard-library collections.
+//!
+//! Every operation that can allocate or reallocate is fallible: it returns
+//! [`Result<_, ReserveError>`] instead of aborting or panicking on allocation
+//! failure. Fallible operations keep the standard library name (no `try_`
+//! prefix), and there are no `new()` constructors -- only `new_in(allocator)`.
+
+#![cfg_attr(not(test), no_std)]
+#![deny(unsafe_op_in_unsafe_fn)]
+
+pub mod alloc;
+mod raw_vec;
+mod vec;
+
+pub use alloc::Alloc;
+pub use raw_vec::ReserveError;
+pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
+
+/// Convenience alias for results produced by this crate's fallible
+/// collections.
+pub type Result<T, E = ReserveError> = core::result::Result<T, E>;

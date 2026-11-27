@@ -1,0 +1,365 @@
+//! A low-level growable buffer, ported from `alloc::raw_vec` in Rust 1.99.0.
+//!
+//! The std implementation is generic over `A: Allocator` and works with
+//! `Layout`s. This port uses the size-only [`Alloc`] API instead, and adds an
+//! over-alignment path for types whose alignment exceeds C `malloc`'s
+//! guaranteed alignment (`max_align_t`).
+
+use core::cmp;
+use core::ffi::c_void;
+use core::fmt;
+use core::mem::{align_of, size_of};
+use core::ptr::{self, NonNull};
+
+use crate::alloc::Alloc;
+
+#[cfg(test)]
+mod tests;
+
+/// Error returned by every fallible allocation/reallocation operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReserveError {
+    /// The requested capacity would overflow `isize::MAX` bytes.
+    CapacityOverflow,
+    /// The allocator returned a null pointer.
+    AllocationFailed,
+}
+
+impl fmt::Display for ReserveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ReserveError::CapacityOverflow => f.write_str("capacity overflow"),
+            ReserveError::AllocationFailed => f.write_str("memory allocation failed"),
+        }
+    }
+}
+
+impl core::error::Error for ReserveError {}
+
+impl ReserveError {
+    /// Returns the kind of error. Provided for ported tests that used
+    /// `TryReserveError::kind`.
+    #[inline]
+    pub const fn kind(&self) -> Self {
+        *self
+    }
+}
+
+/// Alignment guaranteed by C `malloc`/`realloc`.
+const MALLOC_ALIGN: usize = align_of::<libc::max_align_t>();
+
+/// Bytes reserved in front of an over-aligned allocation to store its base
+/// pointer (needed because deallocation is size-free).
+const HEADER: usize = size_of::<*mut c_void>();
+
+const fn is_zst<T>() -> bool {
+    size_of::<T>() == 0
+}
+
+const fn needs_padding<T>() -> bool {
+    align_of::<T>() > MALLOC_ALIGN
+}
+
+/// Tiny vectors are dumb. Skip to:
+/// - 8 if the element size is 1, because any heap allocator is likely
+///   to round up a request of less than 8 bytes to at least 8 bytes.
+/// - 4 if elements are moderate-sized (<= 1 KiB).
+/// - 1 otherwise, to avoid wasting too much space for very short vectors.
+const fn min_non_zero_cap(size: usize) -> usize {
+    if size == 1 {
+        8
+    } else if size <= 1024 {
+        4
+    } else {
+        1
+    }
+}
+
+/// Owns a heap allocation for a contiguous array of `T`.
+///
+/// * Produces a dangling pointer for zero-sized types and zero-capacity
+///   buffers.
+/// * Never frees a dangling pointer.
+/// * Reports all capacity overflows and allocation failures through
+///   [`ReserveError`].
+pub(crate) struct RawVec<T> {
+    ptr: NonNull<T>,
+    /// Never used for ZSTs; `capacity()` returns `usize::MAX` in that case.
+    /// Must always be `<= isize::MAX / size_of::<T>()`.
+    cap: usize,
+    alloc: Alloc,
+}
+
+impl<T> RawVec<T> {
+    pub(crate) const fn new_in(alloc: Alloc) -> Self {
+        Self {
+            ptr: NonNull::dangling(),
+            cap: 0,
+            alloc,
+        }
+    }
+
+    pub(crate) fn with_capacity_in(capacity: usize, alloc: Alloc) -> Result<Self, ReserveError> {
+        let mut this = Self::new_in(alloc);
+        if capacity != 0 && !is_zst::<T>() {
+            this.grow_to(capacity)?;
+        }
+        Ok(this)
+    }
+
+    /// # Safety
+    ///
+    /// `ptr` must have been allocated by `alloc` with room for `cap` elements
+    /// (or be dangling when `cap` is zero). Ownership is transferred.
+    pub(crate) unsafe fn from_raw_parts_in(ptr: *mut T, cap: usize, alloc: Alloc) -> Self {
+        let cap = if is_zst::<T>() { 0 } else { cap };
+        Self {
+            // SAFETY: the caller guarantees `ptr` is non-null and aligned.
+            ptr: unsafe { NonNull::new_unchecked(ptr) },
+            cap,
+            alloc,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn ptr(&self) -> *mut T {
+        self.ptr.as_ptr()
+    }
+
+    #[inline]
+    pub(crate) const fn non_null(&self) -> NonNull<T> {
+        self.ptr
+    }
+
+    /// Always `usize::MAX` for zero-sized types.
+    #[inline]
+    pub(crate) const fn capacity(&self) -> usize {
+        if is_zst::<T>() { usize::MAX } else { self.cap }
+    }
+
+    /// The raw stored capacity (zero for ZSTs).
+    #[inline]
+    pub(crate) const fn raw_capacity(&self) -> usize {
+        self.cap
+    }
+
+    #[inline]
+    pub(crate) const fn allocator(&self) -> Alloc {
+        self.alloc
+    }
+
+    #[inline]
+    fn needs_to_grow(&self, len: usize, additional: usize) -> bool {
+        additional > self.capacity().wrapping_sub(len)
+    }
+
+    /// Ensures the buffer can hold `len + additional` elements, growing
+    /// geometrically.
+    #[inline]
+    pub(crate) fn reserve(&mut self, len: usize, additional: usize) -> Result<(), ReserveError> {
+        if self.needs_to_grow(len, additional) {
+            self.grow_amortized(len, additional)?;
+        }
+        Ok(())
+    }
+
+    /// Ensures the buffer can hold `len + additional` elements, growing to
+    /// exactly the required capacity.
+    #[inline]
+    pub(crate) fn reserve_exact(
+        &mut self,
+        len: usize,
+        additional: usize,
+    ) -> Result<(), ReserveError> {
+        if self.needs_to_grow(len, additional) {
+            self.grow_exact(len, additional)?;
+        }
+        Ok(())
+    }
+
+    fn grow_amortized(&mut self, len: usize, additional: usize) -> Result<(), ReserveError> {
+        debug_assert!(additional > 0);
+        if is_zst::<T>() {
+            // `capacity()` is `usize::MAX` for ZSTs, so reaching here means the
+            // requested length overflowed.
+            return Err(ReserveError::CapacityOverflow);
+        }
+
+        let required_cap = len
+            .checked_add(additional)
+            .ok_or(ReserveError::CapacityOverflow)?;
+        // This guarantees exponential growth. Doubling cannot overflow because
+        // `cap <= isize::MAX` and `cap` is `usize`.
+        let cap = cmp::max(self.cap.saturating_mul(2), required_cap);
+        let cap = cmp::max(min_non_zero_cap(size_of::<T>()), cap);
+        self.grow_to(cap)
+    }
+
+    fn grow_exact(&mut self, len: usize, additional: usize) -> Result<(), ReserveError> {
+        if is_zst::<T>() {
+            return Err(ReserveError::CapacityOverflow);
+        }
+        let cap = len
+            .checked_add(additional)
+            .ok_or(ReserveError::CapacityOverflow)?;
+        self.grow_to(cap)
+    }
+
+    fn byte_size(cap: usize) -> Result<usize, ReserveError> {
+        let size = size_of::<T>()
+            .checked_mul(cap)
+            .ok_or(ReserveError::CapacityOverflow)?;
+        if size > isize::MAX as usize {
+            return Err(ReserveError::CapacityOverflow);
+        }
+        Ok(size)
+    }
+
+    fn grow_to(&mut self, new_cap: usize) -> Result<(), ReserveError> {
+        debug_assert!(new_cap > self.cap);
+        let new_size = Self::byte_size(new_cap)?;
+
+        if self.cap == 0 {
+            self.ptr = Self::allocate(self.alloc, new_cap)?;
+        } else if !needs_padding::<T>() {
+            // SAFETY: `self.ptr` was allocated by `self.alloc`, and `new_size`
+            // is non-zero (we have a non-zero capacity and non-ZST).
+            let raw = unsafe { self.alloc.realloc(self.ptr.as_ptr().cast(), new_size) };
+            if raw.is_null() {
+                return Err(ReserveError::AllocationFailed);
+            }
+            // SAFETY: non-null, and the allocation is at least `new_cap`
+            // elements large.
+            self.ptr = unsafe { NonNull::new_unchecked(raw.cast::<T>()) };
+        } else {
+            let new_ptr = Self::allocate(self.alloc, new_cap)?;
+            // SAFETY: the old allocation holds `self.cap` initialized bytes.
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    self.ptr.as_ptr().cast::<u8>(),
+                    new_ptr.as_ptr().cast::<u8>(),
+                    self.cap * size_of::<T>(),
+                );
+            }
+            self.deallocate();
+            self.ptr = new_ptr;
+        }
+        self.cap = new_cap;
+        Ok(())
+    }
+
+    /// Shrinks the allocation to hold `cap` elements. Never grows.
+    pub(crate) fn shrink_to_fit(&mut self, cap: usize) -> Result<(), ReserveError> {
+        if is_zst::<T>() || cap >= self.cap {
+            return Ok(());
+        }
+
+        if cap == 0 {
+            self.deallocate();
+            self.ptr = NonNull::dangling();
+            self.cap = 0;
+            return Ok(());
+        }
+
+        let new_size = Self::byte_size(cap)?;
+        if !needs_padding::<T>() {
+            // SAFETY: `self.ptr` is a live allocation and `new_size` is
+            // non-zero and no larger than the current allocation.
+            let raw = unsafe { self.alloc.realloc(self.ptr.as_ptr().cast(), new_size) };
+            if raw.is_null() {
+                // Shrinking failed; keep the old allocation untouched.
+                return Err(ReserveError::AllocationFailed);
+            }
+            // SAFETY: non-null.
+            self.ptr = unsafe { NonNull::new_unchecked(raw.cast::<T>()) };
+        } else {
+            let new_ptr = Self::allocate(self.alloc, cap)?;
+            // SAFETY: we copy only the bytes that fit in the new allocation.
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    self.ptr.as_ptr().cast::<u8>(),
+                    new_ptr.as_ptr().cast::<u8>(),
+                    new_size,
+                );
+            }
+            self.deallocate();
+            self.ptr = new_ptr;
+        }
+        self.cap = cap;
+        Ok(())
+    }
+
+    fn allocate(alloc: Alloc, cap: usize) -> Result<NonNull<T>, ReserveError> {
+        debug_assert!(cap > 0 && !is_zst::<T>());
+        let size = Self::byte_size(cap)?;
+
+        if !needs_padding::<T>() {
+            // SAFETY: `size` is non-zero.
+            let raw = unsafe { alloc.alloc(size) };
+            if raw.is_null() {
+                return Err(ReserveError::AllocationFailed);
+            }
+            // SAFETY: non-null and suitably aligned for `T`.
+            Ok(unsafe { NonNull::new_unchecked(raw.cast::<T>()) })
+        } else {
+            // Over-allocating: leave room for `HEADER` bytes of padding so
+            // that `align_up(base + HEADER, align) + size <= base + total`.
+            let total = size
+                .checked_add(align_of::<T>())
+                .and_then(|n| n.checked_add(HEADER))
+                .ok_or(ReserveError::CapacityOverflow)?;
+            if total > isize::MAX as usize {
+                return Err(ReserveError::CapacityOverflow);
+            }
+
+            // SAFETY: `total` is non-zero.
+            let base = unsafe { alloc.alloc(total) };
+            if base.is_null() {
+                return Err(ReserveError::AllocationFailed);
+            }
+            let base_addr = base as usize;
+            let start = match base_addr
+                .checked_add(HEADER)
+                .and_then(|n| n.checked_add(align_of::<T>() - 1))
+            {
+                Some(start) => start,
+                None => {
+                    unsafe { alloc.dealloc(base) };
+                    return Err(ReserveError::CapacityOverflow);
+                }
+            };
+            let data_addr = start & !(align_of::<T>() - 1);
+            let data = data_addr as *mut T;
+
+            // SAFETY: `data - HEADER >= base`, and the write is unaligned-safe.
+            unsafe {
+                let header = data.cast::<*mut c_void>().sub(1);
+                ptr::write_unaligned(header, base);
+            }
+            // SAFETY: non-null and aligned by construction.
+            Ok(unsafe { NonNull::new_unchecked(data) })
+        }
+    }
+
+    fn deallocate(&mut self) {
+        if self.cap == 0 || is_zst::<T>() {
+            return;
+        }
+        // SAFETY: `self.ptr` is a live allocation from `self.alloc`.
+        unsafe {
+            if needs_padding::<T>() {
+                let header = self.ptr.as_ptr().cast::<*mut c_void>().sub(1);
+                let base = ptr::read_unaligned(header);
+                self.alloc.dealloc(base);
+            } else {
+                self.alloc.dealloc(self.ptr.as_ptr().cast());
+            }
+        }
+    }
+}
+
+impl<T> Drop for RawVec<T> {
+    fn drop(&mut self) {
+        self.deallocate();
+    }
+}
