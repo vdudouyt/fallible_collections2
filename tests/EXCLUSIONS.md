@@ -4,16 +4,17 @@
 1.99.0. All tests compile and pass except the items below, which are
 `#[cfg(any())]`-disabled with the reason shown.
 
-## Deferred until more containers are ported
+## Deferred or not expressible with this API
 
 | Test | Reason |
 |---|---|
-| `test_into_boxed_slice` | Requires `Vec::into_boxed_slice`, which returns a `Box<[T]>`; `Box` has not been ported yet. |
-| `test_box_zero_allocator` | Exercises `Box` + `Vec` allocator internals; depends on the `Box` port and the unstable `allocator_api`. |
+| `test_box_zero_allocator` | Exercises the unstable `allocator_api` with a custom-allocator `Box`; this crate's `Box` takes the size-only `Alloc` by value, so the test cannot be expressed. |
 | `test_cow_from` | Depends on `Cow<[T]>` conversions from/to `Vec`; `Cow` has not been ported yet. |
 | `test_from_cow` | Same as above. |
 
-These will be re-enabled when `Box` and `Cow` are ported.
+`test_into_boxed_slice` is now enabled: the `Box` port added
+`Vec::into_boxed_slice`. The remaining tests will be re-enabled when `Cow` is
+ported.
 
 ## Not portable to the fallible, stable API
 

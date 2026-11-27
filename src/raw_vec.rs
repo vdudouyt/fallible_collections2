@@ -60,6 +60,78 @@ const fn needs_padding<T>() -> bool {
     align_of::<T>() > MALLOC_ALIGN
 }
 
+/// Allocates room for `cap` contiguous `T`s (or returns a dangling pointer
+/// when nothing needs to be allocated).
+///
+/// This is the same allocation path used by [`RawVec`], exposed for `Box` so
+/// that both types agree on the over-alignment scheme.
+pub(crate) fn allocate_raw<T>(alloc: Alloc, cap: usize) -> Result<NonNull<T>, ReserveError> {
+    if cap == 0 || is_zst::<T>() {
+        Ok(NonNull::dangling())
+    } else {
+        RawVec::<T>::allocate(alloc, cap)
+    }
+}
+
+/// Like [`allocate_raw`], but fills the allocation with zero bytes.
+///
+/// # Safety
+///
+/// `T` must be a type for which all-zero bytes are a valid (initialized or
+/// uninitialized-but-in-bounds) representation. This is used only with
+/// `MaybeUninit<T>` and `u8`, where it is always valid.
+pub(crate) unsafe fn allocate_zeroed_raw<T>(
+    alloc: Alloc,
+    cap: usize,
+) -> Result<NonNull<T>, ReserveError> {
+    let ptr = allocate_raw::<T>(alloc, cap)?;
+    if cap != 0 && !is_zst::<T>() {
+        // SAFETY: the allocation is valid for `cap * size_of::<T>()` bytes,
+        // and the caller guarantees zeroing is a valid representation.
+        unsafe { ptr.as_ptr().write_bytes(0, cap) };
+    }
+    Ok(ptr)
+}
+
+/// Frees an allocation produced by [`allocate_raw`].
+///
+/// # Safety
+///
+/// `ptr` must come from [`allocate_raw`] with the same `T` and `alloc`, and
+/// must not have been freed yet. Unlike `RawVec`, this does not need the
+/// capacity because the custom allocator's `free` is size-free.
+pub(crate) unsafe fn deallocate_raw<T>(alloc: Alloc, ptr: NonNull<T>) {
+    if is_zst::<T>() {
+        return;
+    }
+    unsafe { deallocate_aligned(alloc, ptr.as_ptr().cast(), align_of::<T>()) };
+}
+
+/// Frees an allocation whose alignment is only known at runtime.
+///
+/// This is used by `Box<T: ?Sized>`, where `align_of_val` supplies the
+/// alignment. For over-aligned values the base pointer is stored immediately
+/// before the data pointer.
+///
+/// # Safety
+///
+/// `ptr` must come from an allocation made by [`allocate_raw`] with the same
+/// effective alignment, and must not have been freed yet.
+pub(crate) unsafe fn deallocate_aligned(alloc: Alloc, ptr: *mut u8, align: usize) {
+    if align > MALLOC_ALIGN {
+        // SAFETY: `allocate_raw` stored the base pointer immediately before
+        // the (aligned) data pointer.
+        unsafe {
+            let header = ptr.cast::<*mut c_void>().sub(1);
+            let base = ptr::read_unaligned(header);
+            alloc.dealloc(base);
+        }
+    } else {
+        // SAFETY: guaranteed by the caller.
+        unsafe { alloc.dealloc(ptr.cast()) };
+    }
+}
+
 /// Tiny vectors are dumb. Skip to:
 /// - 8 if the element size is 1, because any heap allocator is likely
 ///   to round up a request of less than 8 bytes to at least 8 bytes.
@@ -346,15 +418,7 @@ impl<T> RawVec<T> {
             return;
         }
         // SAFETY: `self.ptr` is a live allocation from `self.alloc`.
-        unsafe {
-            if needs_padding::<T>() {
-                let header = self.ptr.as_ptr().cast::<*mut c_void>().sub(1);
-                let base = ptr::read_unaligned(header);
-                self.alloc.dealloc(base);
-            } else {
-                self.alloc.dealloc(self.ptr.as_ptr().cast());
-            }
-        }
+        unsafe { deallocate_aligned(self.alloc, self.ptr.as_ptr().cast(), align_of::<T>()) };
     }
 }
 

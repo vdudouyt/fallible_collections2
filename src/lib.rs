@@ -10,6 +10,7 @@
 
 pub mod alloc;
 pub mod arc;
+pub mod boxed;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
@@ -19,6 +20,7 @@ mod vec;
 
 pub use alloc::Alloc;
 pub use arc::{Arc, Weak as ArcWeak};
+pub use boxed::{Box, BoxedArrayIntoIter};
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
 pub use raw_vec::ReserveError;
