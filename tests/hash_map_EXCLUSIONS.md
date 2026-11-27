@@ -44,7 +44,7 @@ and the three `extract_if` panic tests are ignored when the panic strategy is
   be created fallibly. Once created, `or_insert`, `or_insert_with`,
   `or_insert_with_key`, `or_default`, `insert_entry`, and all
   `OccupiedEntry`/`VacantEntry` methods are infallible.
-* `try_reserve` is kept as an alias of the already-fallible `reserve`.
+* `try_reserve` is not implemented: `reserve` is already the fallible operation.
 * The default hasher is hashbrown's foldhash-based `DefaultHashBuilder`
   (exposed as `RandomState`), not the standard library's SipHash-1-3
   `RandomState`, because the crate is `no_std`. The public `DefaultHasher` is

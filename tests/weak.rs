@@ -492,31 +492,31 @@ fn test_clone_from_slice_panic() {
 }
 
 #[test]
-#[cfg(any())] // `Box` has not been ported.
+#[cfg(any())] // `From<Box<_>>` is not implemented.
 fn test_from_box() {
     unimplemented!()
 }
 
 #[test]
-#[cfg(any())] // `Box` has not been ported.
+#[cfg(any())] // `From<Box<_>>` is not implemented.
 fn test_from_box_str() {
     unimplemented!()
 }
 
 #[test]
-#[cfg(any())] // `Box` has not been ported.
+#[cfg(any())] // `From<Box<_>>` is not implemented.
 fn test_from_box_slice() {
     unimplemented!()
 }
 
 #[test]
-#[cfg(any())] // `Box` has not been ported.
+#[cfg(any())] // `From<Box<_>>` is not implemented.
 fn test_from_box_trait() {
     unimplemented!()
 }
 
 #[test]
-#[cfg(any())] // `Box` has not been ported.
+#[cfg(any())] // `From<Box<_>>` is not implemented.
 fn test_from_box_trait_zero_sized() {
     unimplemented!()
 }

@@ -24,11 +24,11 @@ enabled tests.
 | `weak_may_dangle` (`arc.rs`) | Relies on `#[may_dangle]` on `Drop` (`dropck_eyepatch`), a nightly-only attribute. The test intentionally uses a self-referential `Weak<&str>` that only compiles with that attribute. |
 | `test_unique_arc_weak` (`arc.rs`) | `UniqueArc` is gated behind the unstable `unique_rc_arc` feature and was not part of this port (Arc/Weak only). |
 | `pin_coerce_unsized` (`arc.rs`, module) | Uses `CoerceUnsized` for both `Arc` and `UniqueArc`; `CoerceUnsized` is nightly-only and `UniqueArc` is unported. |
-| `test_from_box` (`weak.rs`) | Depends on `Box`, which has not been ported. |
-| `test_from_box_str` (`weak.rs`) | Same (`Box<str>`). |
-| `test_from_box_slice` (`weak.rs`) | Same (`Box<[T]>`). |
-| `test_from_box_trait` (`weak.rs`) | Same (`Box<dyn Trait>`). |
-| `test_from_box_trait_zero_sized` (`weak.rs`) | Same (`Box<dyn Trait>` with a ZST payload). |
+| `test_from_box` (`weak.rs`) | Requires `From<Box<T>> for Arc<T>`, which is not implemented (the `Box` port uses a different allocation/header layout). |
+| `test_from_box_str` (`weak.rs`) | Requires the corresponding `From<Box<str>>` conversion, which is not implemented. |
+| `test_from_box_slice` (`weak.rs`) | Requires the corresponding `From<Box<[T]>>` conversion, which is not implemented. |
+| `test_from_box_trait` (`weak.rs`) | Requires the corresponding `From<Box<dyn Trait>>` conversion, which is not implemented. |
+| `test_from_box_trait_zero_sized` (`weak.rs`) | Requires the corresponding `From<Box<dyn Trait>>` conversion (with a ZST payload), which is not implemented. |
 | `test_maybe_thin_unsized` (`weak.rs`) | Exercises `Arc<CStr>` "maybe thin" DST support. This port does not provide `CStr` construction and only guarantees DST support for slices, `str`, and trait objects. |
 | `arc_drop_dereferenceable_race` (`weak.rs`) | Still present but `#[cfg(miri)]`; it only runs under Miri, as in std, and was not run by the stable test command. |
 

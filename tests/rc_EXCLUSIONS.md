@@ -20,11 +20,11 @@ the `rc.rs` tests.
 | `eq_unsized` | Both `eq`'s specialization issue and unsize coercion `Rc<TestEq<[u8; 3]>> -> Rc<TestEq<[u8]>>`. |
 | `weak_may_dangle` | Requires `#[may_dangle]` on `Drop for Weak` (nightly `dropck_eyepatch`). Without it the test does not compile, because the borrow checker assumes `Weak<'a>`'s destructor may access `&'a str`. |
 | `test_maybe_thin_unsized` | Constructing `Rc<CStr>` requires unsize coercion (or a dedicated `CStr` constructor). `CStr` is not a ported container. |
-| `test_from_box` | `From<Box<T>> for Rc<T>` moves a `Box` allocation into the `Rc`. `Box` has not been ported yet, and the std `Box` uses `allocator_api`, which cannot share this crate's size-only `Alloc`. |
-| `test_from_box_str` | Same `Box` dependency. |
-| `test_from_box_slice` | Same `Box` dependency. |
-| `test_from_box_trait` | Same `Box` dependency, plus trait-object unsizing. |
-| `test_from_box_trait_zero_sized` | Same `Box` dependency, plus trait-object unsizing. |
+| `test_from_box` | `From<Box<T>> for Rc<T>` moves a `Box` allocation into the `Rc`. `From<Box<T>>` is not implemented: the ported `Box` and the reference-counted types use different allocation/header layouts, so this would require reallocation. |
+| `test_from_box_str` | Requires the corresponding `From<Box<_>>` conversion, which is not implemented. |
+| `test_from_box_slice` | Requires the corresponding `From<Box<_>>` conversion, which is not implemented. |
+| `test_from_box_trait` | Requires `From<Box<_>>` plus trait-object unsizing, neither of which is implemented. |
+| `test_from_box_trait_zero_sized` | Requires `From<Box<_>>` plus trait-object unsizing, neither of which is implemented. |
 | `test_downcast` | Requires `Rc<dyn Any>` (unsize coercion) and the `Any` downcast API for `Rc<dyn Any>`, which cannot be constructed on stable without `CoerceUnsized`. |
 | `test_unique_rc_weak` | `UniqueRc` is unstable (`unique_rc_arc`) and was outside the assigned port (`Rc`, `Weak`, `RcBox`). |
 | `test_unique_rc_drop_weak` | Same `UniqueRc` dependency. |
