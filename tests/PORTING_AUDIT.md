@@ -33,12 +33,13 @@ checked against the upstream tree.
 | `alloctests/tests/collections/eq_diff_len.rs` | 7 | Relevant cases ported: `vec_evil_eq`, `hashmap_evil_eq`, `hashset_evil_eq`, `btreemap_evil_eq`, `btreeset_evil_eq`, `linkedlist_evil_eq`. |
 | `alloctests/tests/autotraits.rs` | 5 | All five cases ported: `BTreeMap`, `BTreeSet`, `LinkedList`, `VecDeque`, and `BinaryHeap`. |
 | `alloctests/tests/const_fns.rs` | 1 | Adapted for `Vec::new_in` and `BTreeMap::new_in` in const context. |
+| Panic-free audit (`Box`, `Rc`/`Weak`, `Arc`/`Weak`) | — | All public safe operations in these modules avoid `panic!`/indexing/`assert!`/`unwrap`/`expect`. `arc::Weak::as_ptr` returns `Option<*const T>` (`None` for an empty weak pointer); `rc::Weak::as_ptr` returns the documented dangling sentinel. Allocation failures are `Result`s. Reference-count overflow aborts via `libc::abort()` rather than panic, matching `std`. The remaining `#[should_panic]` tests assert panics from *user* `Clone`/iterator code, not from the library API. |
 
 Not ported yet: `ThinBox` (unstable).
 
 ## Totals
 
-- Top-level crate (`cargo test`): **1241 tests**, all passing.
+- Top-level crate (`cargo test`): **1244 tests**, all passing.
 - Vendored hashbrown (`cargo test --manifest-path vendor/hashbrown/Cargo.toml`):
   **113 tests + 275 doc-tests**, all passing.
 - Combined: **1354 test functions + 275 hashbrown doc-tests**.

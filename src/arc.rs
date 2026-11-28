@@ -13,6 +13,20 @@
 //!   infallible, exactly like the standard library.
 //! * `Weak::new()` becomes [`Weak::new_in`]; the empty `Weak` does not allocate.
 //!
+//! # Panic freedom
+//!
+//! No safe operation in this module panics:
+//!
+//! * [`Weak::as_ptr`] returns `Option<*const T>`; the empty `Weak` created by
+//!   [`Weak::new_in`] yields `None` instead of panicking. (This is the one
+//!   signature change relative to `std`, where the empty case returns a null
+//!   sentinel.)
+//! * Reference-count overflow in [`Arc::clone`], [`Arc::downgrade`], or
+//!   [`Weak::upgrade`] aborts through `libc::abort()` instead of panicking.
+//!   `std` also aborts; a panic here could unwind while a count is wrapped and
+//!   cause a use-after-free. The only remaining `debug_assert!`s check
+//!   internal invariants that the safe API cannot violate.
+//!
 //! Allocating trait implementations from std (`From<T>`, `From<&[T]>`,
 //! `FromIterator`, `Default`, ...) are deliberately not implemented because
 //! they cannot report `ReserveError`. Their fallible inherent equivalents are
@@ -45,14 +59,20 @@ use crate::vec::Vec;
 
 /// A soft limit on the amount of references that may be made to an `Arc`.
 ///
-/// Going above this limit will panic (the standard library aborts).
+/// Going above this limit aborts the process, exactly like `std`. It is not a
+/// panic: aborting cannot unwind, so no destructor observes a wrapped count.
 const MAX_REFCOUNT: usize = isize::MAX as usize;
 
+/// Terminates the process instead of panicking on reference-count overflow.
+///
+/// `Clone`, `downgrade`, and `upgrade` cannot report an error, and a wrapped
+/// count would free the allocation while references are still alive. `std`
+/// aborts for the same reason. `core::intrinsics::abort` is unstable, so call
+/// the C entry point directly.
 #[cold]
 #[inline(never)]
-#[track_caller]
-fn panic_arc_overflow() -> ! {
-    panic!("Arc counter overflow");
+fn abort_refcount_overflow() -> ! {
+    unsafe { libc::abort() }
 }
 
 /// The reference-counted allocation header.
@@ -102,8 +122,10 @@ unsafe impl<T: ?Sized + Send + Sync> Sync for Arc<T> {}
 pub struct Weak<T: ?Sized> {
     /// `None` for the empty `Weak` created by [`Weak::new_in`].
     inner: Option<NonNull<ArcInner<()>>>,
-    /// Payload pointer; `None` iff `inner` is `None`.
-    data: Option<NonNull<T>>,
+    /// Payload pointer. Null (possibly with null metadata) iff `inner` is
+    /// `None`; keeping the raw pointer preserves DST metadata so that
+    /// `into_raw` can round-trip an empty `Weak<[T]>`/`Weak<dyn Trait>`.
+    data: *const T,
     alloc: Alloc,
 }
 
@@ -254,7 +276,12 @@ unsafe fn data_offset<T: ?Sized>(ptr: *const T) -> usize {
     // SAFETY: the caller guarantees the pointer has valid metadata.
     let align = unsafe { core::alloc::Layout::for_value_raw(ptr).align() };
     let header = size_of::<ArcInner<()>>();
-    align_up(header, align).expect("ArcInner payload offset overflow")
+    // A valid `Layout` has a non-zero power-of-two alignment, for which
+    // `header + align - 1` cannot overflow `usize`; use wrapping arithmetic
+    // anyway so that a violated `unsafe` precondition cannot turn into a
+    // panic.
+    let mask = align.wrapping_sub(1);
+    header.wrapping_add(mask) & !mask
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -303,7 +330,7 @@ impl<T> Arc<T> {
 
         let weak = Weak {
             inner: Some(inner),
-            data: Some(data),
+            data: data.as_ptr(),
             alloc,
         };
 
@@ -375,7 +402,7 @@ impl<T> Arc<T> {
         let value = unsafe { ptr::read(this.data.as_ptr()) };
         let _weak = Weak {
             inner: Some(this.inner),
-            data: Some(this.data),
+            data: this.data.as_ptr(),
             alloc: this.alloc,
         };
         Ok(value)
@@ -395,7 +422,7 @@ impl<T> Arc<T> {
         let value = unsafe { ptr::read(this.data.as_ptr()) };
         let _weak = Weak {
             inner: Some(this.inner),
-            data: Some(this.data),
+            data: this.data.as_ptr(),
             alloc: this.alloc,
         };
         Some(value)
@@ -524,7 +551,7 @@ impl<T> Arc<[T]> {
             mem::forget(guard);
             let _weak = Weak {
                 inner: Some(this.inner),
-                data: Some(this.data),
+                data: this.data.as_ptr(),
                 alloc: this.alloc,
             };
             // SAFETY: `this` is overwritten without dropping the old `Arc`,
@@ -568,7 +595,7 @@ impl Arc<str> {
             mem::forget(guard);
             let _weak = Weak {
                 inner: Some(this.inner),
-                data: Some(this.data),
+                data: this.data.as_ptr(),
                 alloc: this.alloc,
             };
             // SAFETY: as in the slice `make_mut`.
@@ -722,7 +749,7 @@ impl<T: ?Sized> Arc<T> {
         // even if `T::drop` panics.
         let _weak = Weak {
             inner: Some(self.inner),
-            data: Some(self.data),
+            data: self.data.as_ptr(),
             alloc: self.alloc,
         };
 
@@ -764,7 +791,7 @@ impl<T: ?Sized> Arc<T> {
                 continue;
             }
             if cur > MAX_REFCOUNT {
-                panic_arc_overflow();
+                abort_refcount_overflow();
             }
             match this
                 .counts()
@@ -774,7 +801,7 @@ impl<T: ?Sized> Arc<T> {
                 Ok(_) => {
                     return Weak {
                         inner: Some(this.inner),
-                        data: Some(this.data),
+                        data: this.data.as_ptr(),
                         alloc: this.alloc,
                     };
                 }
@@ -850,7 +877,7 @@ impl<T: Clone> Arc<T> {
 
             let _weak = Weak {
                 inner: Some(this.inner),
-                data: Some(this.data),
+                data: this.data.as_ptr(),
                 alloc: this.alloc,
             };
             // SAFETY: overwrite without dropping the old zero-strong `Arc`.
@@ -916,7 +943,7 @@ impl<T: ?Sized> Clone for Arc<T> {
     fn clone(&self) -> Arc<T> {
         let old_size = self.counts().strong.fetch_add(1, Relaxed);
         if old_size > MAX_REFCOUNT {
-            panic_arc_overflow();
+            abort_refcount_overflow();
         }
         Arc {
             inner: self.inner,
@@ -1044,7 +1071,7 @@ impl<T> Weak<T> {
     pub fn new_in(alloc: Alloc) -> Weak<T> {
         Weak {
             inner: None,
-            data: None,
+            data: ptr::null(),
             alloc,
         }
     }
@@ -1061,9 +1088,12 @@ impl<T: ?Sized> Weak<T> {
     #[inline]
     pub unsafe fn from_raw_in(ptr: *const T, alloc: Alloc) -> Self {
         if ptr.cast::<()>().is_null() {
+            // Preserve the (possibly DST) metadata of the null sentinel so
+            // that an empty `Weak<[T]>`/`Weak<dyn Trait>` can be converted
+            // back with `into_raw` without panicking.
             return Weak {
                 inner: None,
-                data: None,
+                data: ptr,
                 alloc,
             };
         }
@@ -1078,38 +1108,43 @@ impl<T: ?Sized> Weak<T> {
                     .cast::<ArcInner<()>>(),
             )
         };
-        // SAFETY: `ptr` is non-null.
-        let data = unsafe { NonNull::new_unchecked(ptr.cast_mut()) };
         Weak {
             inner: Some(inner),
-            data: Some(data),
+            data: ptr,
             alloc,
         }
     }
 
     /// Consumes the `Weak<T>` and turns it into a raw pointer.
+    ///
+    /// The empty `Weak` yields a null pointer, the encoding accepted by
+    /// [`Weak::from_raw_in`].
     #[must_use = "losing the pointer will leak memory"]
     pub fn into_raw(self) -> *const T {
-        ManuallyDrop::new(self).as_ptr()
+        ManuallyDrop::new(self).data
     }
 
     /// Consumes the `Weak<T>`, returning the pointer and allocator.
+    ///
+    /// For the empty `Weak` created by [`Weak::new_in`] the pointer is null;
+    /// [`Weak::from_raw_in`] accepts null as that same empty value.
     #[must_use = "losing the pointer will leak memory"]
     pub fn into_raw_with_allocator(self) -> (*const T, Alloc) {
         let this = ManuallyDrop::new(self);
-        (this.as_ptr(), this.alloc)
+        (this.data, this.alloc)
     }
 
-    /// Returns a raw pointer to the payload.
+    /// Returns a raw pointer to the payload, or `None` for an empty `Weak`.
     ///
-    /// The pointer is only valid while strong references exist. For an empty
-    /// `Weak` (created by [`Weak::new_in`]) this port panics instead of
-    /// returning std's sentinel pointer.
+    /// The pointer is only valid while strong references exist. The empty
+    /// `Weak` produced by [`Weak::new_in`] returns `None`; this replaces
+    /// `std`'s null sentinel and, unlike the previous port, never panics.
     #[must_use]
-    pub fn as_ptr(&self) -> *const T {
-        match self.data {
-            Some(data) => data.as_ptr(),
-            None => panic!("Weak::as_ptr called on an empty Weak"),
+    pub fn as_ptr(&self) -> Option<*const T> {
+        if self.inner.is_some() {
+            Some(self.data)
+        } else {
+            None
         }
     }
 
@@ -1134,7 +1169,9 @@ impl<T: ?Sized> Weak<T> {
     /// Attempts to upgrade to an [`Arc`].
     pub fn upgrade(&self) -> Option<Arc<T>> {
         let inner_ptr = self.inner?;
-        let data = self.data?;
+        // SAFETY: `inner` is `Some`, so `data` is a live non-null payload
+        // pointer produced by `from_raw_in` or `downgrade`.
+        let data = unsafe { NonNull::new_unchecked(self.data.cast_mut()) };
         let strong = self.counts()?.strong;
 
         let mut cur = strong.load(Relaxed);
@@ -1143,7 +1180,7 @@ impl<T: ?Sized> Weak<T> {
                 return None;
             }
             if cur > MAX_REFCOUNT {
-                panic_arc_overflow();
+                abort_refcount_overflow();
             }
             match strong.compare_exchange_weak(cur, cur + 1, Acquire, Relaxed) {
                 Ok(_) => {
@@ -1198,7 +1235,7 @@ impl<T: ?Sized> Clone for Weak<T> {
         if let Some(inner) = self.counts() {
             let old_size = inner.weak.fetch_add(1, Relaxed);
             if old_size > MAX_REFCOUNT {
-                panic_arc_overflow();
+                abort_refcount_overflow();
             }
         }
         Weak {

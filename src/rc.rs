@@ -26,6 +26,19 @@
 //!   `Eq`, `PartialOrd`, `Ord`, `Hash`, `Display`, `Debug`, `Pointer`,
 //!   `Borrow`, `AsRef`, `TryFrom<Rc<[T]>>`) are ported unchanged.
 //!
+//! # Panic freedom
+//!
+//! No safe operation in this module panics. In particular:
+//!
+//! * [`Weak::as_ptr`] returns a dangling sentinel instead of panicking for the
+//!   empty `Weak` produced by [`Weak::new_in`].
+//! * Reference-count overflow in [`Rc::clone`](Clone::clone) or
+//!   [`Rc::downgrade`] aborts the process through `libc::abort()` rather than
+//!   panicking. This matches `std`, where exceeding the reference-count limit
+//!   calls `abort`; aborting cannot unwind and leaves no partially-updated
+//!   count behind. The only remaining `debug_assert!`s check internal
+//!   invariants that cannot be violated through the safe API.
+//!
 //! `RcInner` is called `RcBox` here, matching the historical standard-library
 //! name, and is kept private.
 
@@ -105,6 +118,19 @@ struct RcLayout {
 
 fn capacity_overflow() -> ReserveError {
     ReserveError::CapacityOverflow
+}
+
+/// Terminates the process on reference-count overflow.
+///
+/// `Clone`/`downgrade` cannot report an error, and allowing the count to wrap
+/// would free the allocation while references are still alive. Aborting is the
+/// standard library's response and, unlike a panic, cannot unwind through user
+/// code while a count is in an inconsistent state. `core::intrinsics::abort`
+/// is unstable, so use the C entry point directly.
+#[cold]
+#[inline(never)]
+fn abort_refcount_overflow() -> ! {
+    unsafe { libc::abort() }
 }
 
 /// Rounds `n` up to a multiple of `align`, returning `None` on overflow.
@@ -1350,10 +1376,10 @@ trait RcInnerPtr {
         self.strong_ref().set(strong);
 
         // Abort on overflow instead of dropping the value while other
-        // references still exist. `panic!` behaves as an abort under
-        // `panic = "abort"`.
+        // references still exist. Aborting never unwinds, so no `Drop` can
+        // observe the wrapped count.
         if strong == 0 {
-            panic!("reference count overflow");
+            abort_refcount_overflow();
         }
     }
 
@@ -1377,7 +1403,7 @@ trait RcInnerPtr {
         self.weak_ref().set(weak);
 
         if weak == 0 {
-            panic!("reference count overflow");
+            abort_refcount_overflow();
         }
     }
 

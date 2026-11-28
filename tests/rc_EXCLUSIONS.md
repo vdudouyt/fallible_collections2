@@ -77,8 +77,15 @@ the `rc.rs` tests.
 * `Weak::new()` is `Weak::new_in(alloc)`; there is no `Default for Weak`.
 * `PartialEq` does not have the `T: Eq` pointer-equality fast path (stable Rust
   has no specialization). Results are unchanged.
-* Reference-count overflow panics with `"reference count overflow"`; `std`
-  aborts. Under `panic = "abort"` the behavior is identical.
+* **Panic-free.** No safe `Rc`/`Weak` operation panics. `Weak::as_ptr` on the
+  empty `Weak` from `Weak::new_in` returns the dangling sentinel pointer
+  (`usize::MAX as *const T`), like `std`. `Rc::make_mut`, the constructors, and
+  `Rc::<[T]>::into_array` report failure as `Result`.
+* Reference-count overflow in `Rc::clone`/`Rc::downgrade` aborts the process
+  through `libc::abort()`; it does not panic and cannot unwind. This matches
+  `std`, which aborts on overflow. The count is not allowed to wrap, so no
+  allocation can be freed while a reference is still alive. Only internal
+  `debug_assert!`s (for invariants the safe API cannot break) remain.
 * Over-aligned values are supported by over-allocating and storing the
   allocator base pointer immediately before `RcBox`; deallocation remains
   size-free as required by this crate's `Alloc` API.

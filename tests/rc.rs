@@ -168,6 +168,8 @@ fn shared_from_iter_trustedlen_normal() {
     }
 }
 
+// `should_panic` is intentional: the panic is raised by the user iterator
+// closure supplied to the library, not by the library API itself.
 #[test]
 #[should_panic = "I've almost got 99 problems."]
 fn shared_from_iter_trustedlen_panic() {
@@ -643,6 +645,8 @@ fn test_clone_from_slice() {
     assert_eq!(&r[..], s);
 }
 
+// `should_panic` is intentional: the panic is raised by the user
+// `Clone` implementation, not by the library API itself.
 #[test]
 #[should_panic]
 fn test_clone_from_slice_panic() {
