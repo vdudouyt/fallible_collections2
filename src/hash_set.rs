@@ -25,6 +25,16 @@
 //! `FromIterator`, `Extend`, `From<[T; N]>`, and `Clone` traits are not
 //! implemented because they cannot report allocation failure; the inherent
 //! `*_in` methods above are their fallible equivalents.
+//!
+//! # Panics
+//!
+//! The public API is panic-free. [`HashSet::get_or_insert_with`] reports
+//! [`GetOrInsertError::KeyMismatch`] when its closure returns a value that is
+//! not equivalent to the queried key; the standard library asserts instead.
+//! The internal table helpers contain a few `expect` calls that rely on
+//! internally established invariants (an "occupied" slot really is occupied);
+//! those paths are unreachable through the safe API and cannot be triggered by
+//! user input or by a misbehaving `Hash`/`Eq` implementation.
 
 use core::borrow::Borrow;
 use core::fmt;
@@ -36,6 +46,33 @@ use crate::hash::HashTable;
 use crate::hash_map::RandomState;
 use crate::raw_vec::ReserveError;
 use crate::vec::IntoIter as VecIntoIter;
+
+/// Error returned by [`HashSet::get_or_insert_with`].
+#[derive(Debug)]
+pub enum GetOrInsertError {
+    /// The allocator could not provide memory for a new element.
+    Reserve(ReserveError),
+    /// The value produced by the closure does not compare equal to the query,
+    /// so inserting it would break the set's uniqueness invariant.
+    KeyMismatch,
+}
+
+impl From<ReserveError> for GetOrInsertError {
+    fn from(error: ReserveError) -> Self {
+        GetOrInsertError::Reserve(error)
+    }
+}
+
+impl fmt::Display for GetOrInsertError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GetOrInsertError::Reserve(error) => fmt::Display::fmt(error, f),
+            GetOrInsertError::KeyMismatch => f.write_str("new value is not equal to the query"),
+        }
+    }
+}
+
+impl core::error::Error for GetOrInsertError {}
 
 /// A hash set implemented as a hash table with one value per slot.
 ///
@@ -304,7 +341,12 @@ where
 
     /// Inserts a value computed from `f` into the set if `value` is not
     /// present, then returns a reference to the value in the set.
-    pub fn get_or_insert_with<Q, F>(&mut self, value: &Q, f: F) -> Result<&T, ReserveError>
+    ///
+    /// Returns [`GetOrInsertError::KeyMismatch`] if `f(value)` does not compare
+    /// equal to `value`; the standard library asserts instead. Inserting a
+    /// value that is not equivalent to the query would break the set's
+    /// uniqueness invariant, so nothing is inserted in that case.
+    pub fn get_or_insert_with<Q, F>(&mut self, value: &Q, f: F) -> Result<&T, GetOrInsertError>
     where
         T: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
@@ -314,12 +356,9 @@ where
             return Ok(self.table.value_at(index));
         }
         let new_value = f(value);
-        // Match hashbrown: a closure that produces a value not equivalent to
-        // the queried key is a caller bug, not an allocation error.
-        assert!(
-            new_value.borrow() == value,
-            "new value is not equivalent to the key"
-        );
+        if new_value.borrow() != value {
+            return Err(GetOrInsertError::KeyMismatch);
+        }
         let index = self.table.find_or_reserve::<T>(&new_value)?;
         if self.table.slots()[index].is_none() {
             self.table.insert_at(index, new_value);
@@ -745,10 +784,15 @@ where
                 }
             };
             if remove {
-                let value = self
-                    .table
-                    .take_slot(index)
-                    .expect("slot was checked to be occupied");
+                let value = match self.table.take_slot(index) {
+                    Some(value) => value,
+                    // The slot was just observed to be occupied above; this
+                    // arm is unreachable but keeps the iterator panic-free.
+                    None => {
+                        self.index += 1;
+                        continue;
+                    }
+                };
                 // Remove the hole so that lookups for later elements in the
                 // probe sequence continue to work. Backward shifting may move
                 // an unvisited element into this slot, so do not advance.

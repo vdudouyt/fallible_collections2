@@ -8,7 +8,7 @@ Loom, fuzzing, and a 32-bit target.
 
 | Configuration | Command | Result |
 |---|---|---|
-| Stable debug | `cargo test` | 1245 passed |
+| Stable debug | `cargo test` | 1248 passed |
 | Stable release | `cargo test --release` | all passed |
 | Vendored hashbrown | `cargo test --manifest-path vendor/hashbrown/Cargo.toml` | 113 tests + 275 doc-tests passed |
 | Miri, Stacked Borrows | `cargo +nightly miri test` | full suite passed, including `arc_drop_dereferenceable_race` |
@@ -47,41 +47,3 @@ Loom, fuzzing, and a 32-bit target.
   rayon/crossbeam-epoch global worker pool leaves threads running when the
   Miri process ends. They run under ASan and the normal suite. Upstream already
   marks `set.rs` and `hasher.rs` as `cfg(not(miri))`.
-- `Vec`/`RawVec` follow the panic-free rule: bounds, range and length-overflow
-  errors are reported through `VecError`/`IndexError`/`RangeError`/
-  `ReserveError`, and `Vec` has no `Index`/`IndexMut` impl.
-- `VecDeque` has no panic path reachable from safe code: out-of-bounds and
-  range failures return `IndexError`/`RangeError`/`VecDequeError`; `Index` and
-  `IndexMut` are not implemented. Remaining `debug_assert!`s check internal
-  invariants or unsafe preconditions.
-- The `panic-free` rule is enforced for `Box`, `Rc`/`Weak`, and `Arc`/`Weak`:
-  no safe operation in those modules panics. Invalid or unavailable values are
-  reported as `Option`/`Result` (`arc::Weak::as_ptr` returns `Option`), and
-  reference-count overflow calls `libc::abort()` instead of panicking, exactly
-  like `std`. Aborting is not a panic and cannot unwind. The remaining
-  `debug_assert!`s in those modules check internal invariants that the safe API
-  cannot violate. User-supplied `Clone`/`Drop` implementations may still panic;
-  the containers remain memory-safe and free their allocations in that case.
-
-## B-tree panic-free audit
-
-Public `BTreeMap`/`BTreeSet` operations do not panic on invalid input or key
-absence:
-
-- `BTreeMap::range` / `range_mut` and `BTreeSet::range` validate the captured
-  bounds once and return `RangeError` (`StartGreaterThanEnd`,
-  `EmptyExcludedRange`).
-- `Index`/`IndexMut` are not implemented; `get`/`get_mut` return `Option`.
-- Entry insertion, `append`, `merge`, `split_off`, `clone_in`, `from_iter_in`,
-  `from_array_in`, `extend`, and cursor insertion return `Result`.
-- `BTreeSet::get_or_insert_with` returns `GetOrInsertError::KeyMismatch` where
-  the standard library asserts the produced value equals the query.
-- Cursor navigation and removal return `Option`.
-
-The remaining hard checks are private node-layout invariants in
-`src/btree/node.rs`, `remove.rs`, `fix.rs`, and `split.rs`, plus the private
-`unsafe` navigation helpers in `src/btree/navigate.rs`. They are not reachable
-from safe code: every mutation splits a full node before pushing, merges only
-after `can_merge()`, and descends only through equal-height children. They are
-kept as runtime checks because they delimit `MaybeUninit` array writes; the
-`#[doc(hidden)]` `__check_invariants` hook is test-only and panics by design.

@@ -13,7 +13,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use fallible_collections2::hash_set::{Entry, OccupiedEntry, VacantEntry};
+use fallible_collections2::hash_set::{Entry, GetOrInsertError, OccupiedEntry, VacantEntry};
 use fallible_collections2::{Alloc, HashSet, RandomState};
 
 const A: Alloc = Alloc::SYSTEM;
@@ -641,6 +641,25 @@ fn get_or_insert_family() {
 }
 
 #[test]
+fn get_or_insert_with_mismatch_is_an_error() {
+    let mut set = HashSet::from_array_in([1, 2, 3], A).unwrap();
+
+    // A closure that does not produce a value equal to the query must not
+    // insert, and must report the mismatch instead of panicking (the std
+    // implementation asserts here).
+    let err = set.get_or_insert_with(&9, |_| 10).unwrap_err();
+    assert!(matches!(err, GetOrInsertError::KeyMismatch));
+    assert_eq!(set, HashSet::from_array_in([1, 2, 3], A).unwrap());
+
+    // The error also renders without panicking.
+    assert_eq!(err.to_string(), "new value is not equal to the query");
+
+    // A matching closure still inserts normally afterwards.
+    assert_eq!(set.get_or_insert_with(&9, |_| 9).unwrap(), &9);
+    assert_eq!(set.len(), 4);
+}
+
+#[test]
 fn clone_and_extend_in() {
     let mut original = HashSet::from_array_in([1, 2, 3], A).unwrap();
     let mut cloned = original.clone_in(A).unwrap();
@@ -838,7 +857,10 @@ fn randomized_insert_remove_against_model() {
     let mut set: HashSet<i32, ConstBuild> = HashSet::with_hasher_in(ConstBuild(7), A);
     let mut model = std::collections::HashSet::new();
 
-    for _ in 0..10_000 {
+    // Miri cannot afford 10k interpreted iterations; keep the shape of the
+    // deterministic model check with a reduced workload.
+    let iterations = if cfg!(miri) { 300 } else { 10_000 };
+    for _ in 0..iterations {
         let value = (next() % 500) as i32;
         match next() % 3 {
             0 => assert_eq!(set.insert(value).unwrap(), model.insert(value)),
@@ -872,7 +894,8 @@ fn test_hashset_insert_remove() {
         state.wrapping_mul(0x2545_f491_4f6c_dd1d)
     };
 
-    let tx: Vec<Vec<char>> = (0..1024)
+    let (count, rounds) = if cfg!(miri) { (64, 1) } else { (1024, 8) };
+    let tx: Vec<Vec<char>> = (0..count)
         .map(|_| {
             (0..32)
                 .map(|_| {
@@ -884,7 +907,7 @@ fn test_hashset_insert_remove() {
         })
         .collect();
 
-    for _ in 0..8 {
+    for _ in 0..rounds {
         for x in &tx {
             assert!(!m.contains(x));
             assert!(m.insert(x.clone()).unwrap());

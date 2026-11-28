@@ -14,11 +14,24 @@
 //! There are no `new`/`with_capacity` constructors that hide an allocator;
 //! use [`HashMap::new_in`], [`HashMap::with_capacity_in`],
 //! [`HashMap::with_hasher_in`], or [`HashMap::with_capacity_and_hasher_in`].
+//!
+//! # Panics
+//!
+//! This wrapper is panic-free: it does not use `Index`/`IndexMut` (use
+//! [`HashMap::get`], which returns `Option`), and operations that the standard
+//! library documents as panicking report a [`Result`] instead. For example,
+//! [`HashMap::get_disjoint_mut`] returns [`GetDisjointMutError::OverlappingKeys`]
+//! rather than panicking when two query keys are equal.
+//!
+//! The vendored `hashbrown` implementation contains internal invariant
+//! `panic!`/`unreachable!`/`assert!` sites that are only reachable if the
+//! table's own invariants are broken. Those are third-party internals and are
+//! out of scope for this port; non-panicking behavior is guaranteed for the
+//! inputs accepted by the safe wrapper API.
 
 use core::borrow::Borrow;
 use core::fmt;
 use core::hash::{BuildHasher, Hash};
-use core::ops::Index;
 
 use hashbrown::TryReserveError as HashbrownReserveError;
 use hashbrown::hash_map as base;
@@ -98,6 +111,29 @@ fn reserve_error(error: HashbrownReserveError) -> ReserveError {
         HashbrownReserveError::AllocError { .. } => ReserveError::AllocationFailed,
     }
 }
+
+/// Error returned by [`HashMap::get_disjoint_mut`].
+///
+/// The standard library and `hashbrown` panic when the supplied keys are not
+/// disjoint; this crate reports the condition instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GetDisjointMutError {
+    /// Two or more of the supplied keys compare equal, so handing out mutable
+    /// references to all of them would create aliasing references.
+    OverlappingKeys,
+}
+
+impl fmt::Display for GetDisjointMutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GetDisjointMutError::OverlappingKeys => {
+                f.write_str("keys passed to get_disjoint_mut are overlapping")
+            }
+        }
+    }
+}
+
+impl core::error::Error for GetDisjointMutError {}
 
 /// A hash map implemented with quadratic probing and SIMD lookup.
 ///
@@ -367,13 +403,27 @@ where
 
     /// Returns mutable references to the values corresponding to the given
     /// keys, requiring the keys to be disjoint.
+    ///
+    /// Returns [`GetDisjointMutError::OverlappingKeys`] if any two of the
+    /// supplied keys compare equal, rather than panicking like the standard
+    /// library. A key that is not present yields `None` in its position.
     #[inline]
-    pub fn get_disjoint_mut<Q, const N: usize>(&mut self, ks: [&Q; N]) -> [Option<&mut V>; N]
+    pub fn get_disjoint_mut<Q, const N: usize>(
+        &mut self,
+        ks: [&Q; N],
+    ) -> Result<[Option<&mut V>; N], GetDisjointMutError>
     where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
-        self.base.get_disjoint_mut(ks)
+        for (index, key) in ks.iter().enumerate() {
+            if ks[..index].iter().any(|other| other == key) {
+                return Err(GetDisjointMutError::OverlappingKeys);
+            }
+        }
+        // Every key is distinct, so hashbrown's internal duplicate check cannot
+        // observe two references to the same bucket and therefore cannot panic.
+        Ok(self.base.get_disjoint_mut(ks))
     }
 
     /// Returns mutable references to the values corresponding to the given
@@ -517,25 +567,6 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
-    }
-}
-
-impl<K, Q, V, S> Index<&Q> for HashMap<K, V, S>
-where
-    K: Eq + Hash + Borrow<Q>,
-    Q: Eq + Hash + ?Sized,
-    S: BuildHasher,
-{
-    type Output = V;
-
-    /// Returns a reference to the value corresponding to the supplied key.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the key is not present in the map.
-    #[inline]
-    fn index(&self, key: &Q) -> &V {
-        self.get(key).expect("no entry found for key")
     }
 }
 

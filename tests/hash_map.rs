@@ -657,11 +657,12 @@ fn test_index() {
     map.insert(2, 1).unwrap();
     map.insert(3, 4).unwrap();
 
-    assert_eq!(map[&2], 1);
+    // `Index` is not implemented: indexing is a public-API panic. The
+    // standard test's `map[&2]` becomes `get`.
+    assert_eq!(map.get(&2), Some(&1));
 }
 
 #[test]
-#[should_panic]
 fn test_index_nonexistent() {
     let mut map = HashMap::new_in(Alloc::SYSTEM);
 
@@ -669,7 +670,38 @@ fn test_index_nonexistent() {
     map.insert(2, 1).unwrap();
     map.insert(3, 4).unwrap();
 
-    map[&4];
+    // The standard test is `#[should_panic]` because `Index` panics on a
+    // missing key. Without `Index`, the equivalent panic-free observation is
+    // that the lookup returns `None`.
+    assert_eq!(map.get(&4), None);
+}
+
+#[test]
+fn test_get_disjoint_mut() {
+    let mut map = HashMap::new_in(Alloc::SYSTEM);
+    map.insert(1, 10).unwrap();
+    map.insert(2, 20).unwrap();
+
+    {
+        let [first, second, missing] = map.get_disjoint_mut([&1, &2, &3]).unwrap();
+        assert_eq!(first, Some(&mut 10));
+        assert_eq!(second, Some(&mut 20));
+        assert_eq!(missing, None);
+    }
+
+    // Duplicate keys are reported, not a panic, and no references escape.
+    assert_eq!(
+        map.get_disjoint_mut([&1, &1]).err(),
+        Some(fallible_collections2::hash_map::GetDisjointMutError::OverlappingKeys)
+    );
+    assert_eq!(
+        map.get_disjoint_mut([&3, &3]).err(),
+        Some(fallible_collections2::hash_map::GetDisjointMutError::OverlappingKeys)
+    );
+
+    // Missing keys still work when they are distinct.
+    let [a, b] = map.get_disjoint_mut([&3, &4]).unwrap();
+    assert!(a.is_none() && b.is_none());
 }
 
 #[test]
@@ -777,9 +809,9 @@ fn test_extend_ref() {
     a.extend(b.iter().map(|(&k, &v)| (k, v))).unwrap();
 
     assert_eq!(a.len(), 3);
-    assert_eq!(a[&1], "one");
-    assert_eq!(a[&2], "two");
-    assert_eq!(a[&3], "three");
+    assert_eq!(a.get(&1), Some(&"one"));
+    assert_eq!(a.get(&2), Some(&"two"));
+    assert_eq!(a.get(&3), Some(&"three"));
 }
 
 #[test]
@@ -815,14 +847,14 @@ fn test_occupied_entry_key() {
     assert!(a.is_empty());
     a.insert(key, value).unwrap();
     assert_eq!(a.len(), 1);
-    assert_eq!(a[key], value);
+    assert_eq!(a.get(key), Some(&value));
 
     match a.entry(key).unwrap() {
         Vacant(_) => panic!(),
         Occupied(e) => assert_eq!(key, *e.key()),
     }
     assert_eq!(a.len(), 1);
-    assert_eq!(a[key], value);
+    assert_eq!(a.get(key), Some(&value));
 }
 
 #[test]
@@ -840,7 +872,7 @@ fn test_vacant_entry_key() {
         }
     }
     assert_eq!(a.len(), 1);
-    assert_eq!(a[key], value);
+    assert_eq!(a.get(key), Some(&value));
 }
 
 #[test]
@@ -849,9 +881,9 @@ fn test_retain() {
 
     map.retain(|&k, _| k % 2 == 0);
     assert_eq!(map.len(), 50);
-    assert_eq!(map[&2], 20);
-    assert_eq!(map[&4], 40);
-    assert_eq!(map[&6], 60);
+    assert_eq!(map.get(&2), Some(&20));
+    assert_eq!(map.get(&4), Some(&40));
+    assert_eq!(map.get(&6), Some(&60));
 }
 
 #[test]
