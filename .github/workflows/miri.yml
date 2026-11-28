@@ -1,0 +1,50 @@
+name: Miri
+
+# Miri interprets the crate's MIR to detect undefined behaviour in the unsafe
+# allocation paths, over-aligned pointer arithmetic, and reference-counting
+# code. The suite includes the `#[cfg(miri)]`-only test
+# `arc_drop_dereferenceable_race`, which relies on Stacked Borrows and does not
+# run under a normal `cargo test`.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  miri:
+    runs-on: ubuntu-latest
+    # The full suite includes hundreds of collection tests; give Miri room to
+    # finish without hitting the default job timeout.
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust + Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Cache Cargo + Miri sysroot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/miri
+            target
+          key: ${{ runner.os }}-miri-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-miri-
+
+      - name: Set up Miri sysroot
+        run: cargo miri setup
+
+      - name: Run tests under Miri
+        run: cargo miri test
+
+      # Explicitly run the Miri-only regression test as well, so a filter or
+      # future target change cannot silently drop it from the Miri job.
+      - name: Run the Miri-only Arc drop race test
+        run: cargo miri test --test weak arc_drop_dereferenceable_race

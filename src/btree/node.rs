@@ -716,15 +716,15 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
         let leaf = Self::as_leaf_ptr(&mut self);
         let keys = unsafe { &raw const (*leaf).keys };
         let vals = unsafe { &raw mut (*leaf).vals };
-        // We must coerce to unsized array pointers because of Rust issue #74679.
-        let keys: *const [_] = keys;
-        let vals: *mut [_] = vals;
+        // Use a pointer to the single element, not a reference to the whole
+        // array: a whole-array `&mut` would invalidate mutable references to
+        // other elements that an iterator has already handed out.
+        let keys: *const MaybeUninit<K> = keys.cast();
+        let vals: *mut MaybeUninit<V> = vals.cast();
         // SAFETY: `idx < len`, and the caller guarantees the node has more
         // than `idx` initialized elements.
-        let keys = unsafe { &*keys };
-        let vals = unsafe { &mut *vals };
-        let key = unsafe { keys.get_unchecked(idx).assume_init_ref() };
-        let val = unsafe { vals.get_unchecked_mut(idx).assume_init_mut() };
+        let key = unsafe { (&*keys.add(idx)).assume_init_ref() };
+        let val = unsafe { (&mut *vals.add(idx)).assume_init_mut() };
         (key, val)
     }
 }
