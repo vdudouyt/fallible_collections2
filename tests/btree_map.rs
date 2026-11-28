@@ -17,7 +17,9 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::{cmp, iter};
 
 use fallible_collections2::btree_map::Entry::*;
-use fallible_collections2::btree_map::{IntoIter, IntoKeys, IntoValues, Iter, Keys, Range, Values};
+use fallible_collections2::btree_map::{
+    IntoIter, IntoKeys, IntoValues, Iter, Keys, Range, RangeError, Values,
+};
 use fallible_collections2::{Alloc, BTreeMap};
 
 mod support;
@@ -255,11 +257,11 @@ fn test_basic_small() {
     assert_eq!(map.last_key_value(), None);
     assert_eq!(map.keys().count(), 0);
     assert_eq!(map.values().count(), 0);
-    assert_eq!(map.range(..).next(), None);
-    assert_eq!(map.range(..1).next(), None);
-    assert_eq!(map.range(1..).next(), None);
-    assert_eq!(map.range(1..=1).next(), None);
-    assert_eq!(map.range(1..2).next(), None);
+    assert_eq!(map.range(..).unwrap().next(), None);
+    assert_eq!(map.range(..1).unwrap().next(), None);
+    assert_eq!(map.range(1..).unwrap().next(), None);
+    assert_eq!(map.range(1..=1).unwrap().next(), None);
+    assert_eq!(map.range(1..2).unwrap().next(), None);
     assert_eq!(map.height(), None);
     assert_eq!(map.insert(1, 1).unwrap(), None);
     assert_eq!(map.height(), Some(0));
@@ -319,11 +321,11 @@ fn test_basic_small() {
     assert_eq!(map.last_key_value(), None);
     assert_eq!(map.keys().count(), 0);
     assert_eq!(map.values().count(), 0);
-    assert_eq!(map.range(..).next(), None);
-    assert_eq!(map.range(..1).next(), None);
-    assert_eq!(map.range(1..).next(), None);
-    assert_eq!(map.range(1..=1).next(), None);
-    assert_eq!(map.range(1..2).next(), None);
+    assert_eq!(map.range(..).unwrap().next(), None);
+    assert_eq!(map.range(..1).unwrap().next(), None);
+    assert_eq!(map.range(1..).unwrap().next(), None);
+    assert_eq!(map.range(1..=1).unwrap().next(), None);
+    assert_eq!(map.range(1..2).unwrap().next(), None);
     assert_eq!(map.remove(&1), None);
     assert_eq!(map.height(), Some(0));
     map.check();
@@ -533,10 +535,10 @@ fn test_iter_min_max() {
     assert_eq!(a.iter().max(), None);
     assert_eq!(a.iter_mut().min(), None);
     assert_eq!(a.iter_mut().max(), None);
-    assert_eq!(a.range(..).min(), None);
-    assert_eq!(a.range(..).max(), None);
-    assert_eq!(a.range_mut(..).min(), None);
-    assert_eq!(a.range_mut(..).max(), None);
+    assert_eq!(a.range(..).unwrap().min(), None);
+    assert_eq!(a.range(..).unwrap().max(), None);
+    assert_eq!(a.range_mut(..).unwrap().min(), None);
+    assert_eq!(a.range_mut(..).unwrap().max(), None);
     assert_eq!(a.keys().min(), None);
     assert_eq!(a.keys().max(), None);
     assert_eq!(a.values().min(), None);
@@ -549,10 +551,10 @@ fn test_iter_min_max() {
     assert_eq!(a.iter().max(), Some((&2, &24)));
     assert_eq!(a.iter_mut().min(), Some((&1, &mut 42)));
     assert_eq!(a.iter_mut().max(), Some((&2, &mut 24)));
-    assert_eq!(a.range(..).min(), Some((&1, &42)));
-    assert_eq!(a.range(..).max(), Some((&2, &24)));
-    assert_eq!(a.range_mut(..).min(), Some((&1, &mut 42)));
-    assert_eq!(a.range_mut(..).max(), Some((&2, &mut 24)));
+    assert_eq!(a.range(..).unwrap().min(), Some((&1, &42)));
+    assert_eq!(a.range(..).unwrap().max(), Some((&2, &24)));
+    assert_eq!(a.range_mut(..).unwrap().min(), Some((&1, &mut 42)));
+    assert_eq!(a.range_mut(..).unwrap().max(), Some((&2, &mut 24)));
     assert_eq!(a.keys().min(), Some(&1));
     assert_eq!(a.keys().max(), Some(&2));
     assert_eq!(a.values().min(), Some(&24));
@@ -563,7 +565,7 @@ fn test_iter_min_max() {
 }
 
 fn range_keys(map: &BTreeMap<i32, i32>, range: impl RangeBounds<i32>) -> Vec<i32> {
-    Vec::from_iter(map.range(range).map(|(&k, &v)| {
+    Vec::from_iter(map.range(range).unwrap().map(|(&k, &v)| {
         assert_eq!(k, v);
         k
     }))
@@ -763,61 +765,71 @@ fn test_range_large() {
         assert_eq!(Vec::from_iter(lhs), Vec::from_iter(rhs));
     }
 
-    check(map.range(..=100), map.range(..101));
+    check(map.range(..=100).unwrap(), map.range(..101).unwrap());
     check(
-        map.range(5..=8),
+        map.range(5..=8).unwrap(),
         vec![(&5, &5), (&6, &6), (&7, &7), (&8, &8)],
     );
-    check(map.range(-1..=2), vec![(&1, &1), (&2, &2)]);
+    check(map.range(-1..=2).unwrap(), vec![(&1, &1), (&2, &2)]);
 }
 
 #[test]
 fn test_range_inclusive_max_value() {
     let max = usize::MAX;
     let map = map_from_array([(max, 0)]);
-    assert_eq!(Vec::from_iter(map.range(max..=max)), &[(&max, &0)]);
+    assert_eq!(Vec::from_iter(map.range(max..=max).unwrap()), &[(&max, &0)]);
 }
 
 #[test]
 fn test_range_equal_empty_cases() {
     let map = from_iter((0..5).map(|i| (i, i)));
-    assert_eq!(map.range((Included(2), Excluded(2))).next(), None);
-    assert_eq!(map.range((Excluded(2), Included(2))).next(), None);
+    assert_eq!(map.range((Included(2), Excluded(2))).unwrap().next(), None);
+    assert_eq!(map.range((Excluded(2), Included(2))).unwrap().next(), None);
 }
 
 #[test]
-#[should_panic]
 fn test_range_equal_excluded() {
     let map = from_iter((0..5).map(|i| (i, i)));
-    let _ = map.range((Excluded(2), Excluded(2)));
+    assert_eq!(
+        map.range((Excluded(2), Excluded(2))).unwrap_err(),
+        RangeError::EmptyExcludedRange
+    );
 }
 
 #[test]
-#[should_panic]
 fn test_range_backwards_1() {
     let map = from_iter((0..5).map(|i| (i, i)));
-    let _ = map.range((Included(3), Included(2)));
+    assert_eq!(
+        map.range((Included(3), Included(2))).unwrap_err(),
+        RangeError::StartGreaterThanEnd
+    );
 }
 
 #[test]
-#[should_panic]
 fn test_range_backwards_2() {
     let map = from_iter((0..5).map(|i| (i, i)));
-    let _ = map.range((Included(3), Excluded(2)));
+    assert_eq!(
+        map.range((Included(3), Excluded(2))).unwrap_err(),
+        RangeError::StartGreaterThanEnd
+    );
 }
 
 #[test]
-#[should_panic]
 fn test_range_backwards_3() {
     let map = from_iter((0..5).map(|i| (i, i)));
-    let _ = map.range((Excluded(3), Included(2)));
+    assert_eq!(
+        map.range((Excluded(3), Included(2))).unwrap_err(),
+        RangeError::StartGreaterThanEnd
+    );
 }
 
 #[test]
-#[should_panic]
 fn test_range_backwards_4() {
     let map = from_iter((0..5).map(|i| (i, i)));
-    let _ = map.range((Excluded(3), Excluded(2)));
+    assert_eq!(
+        map.range((Excluded(3), Excluded(2))).unwrap_err(),
+        RangeError::StartGreaterThanEnd
+    );
 }
 
 #[test]
@@ -887,7 +899,7 @@ fn test_range_1000() {
     let map = from_iter((0..size).map(|i| (i, i)));
 
     fn test(map: &BTreeMap<u32, u32>, size: u32, min: Bound<&u32>, max: Bound<&u32>) {
-        let mut kvs = map.range((min, max)).map(|(&k, &v)| (k, v));
+        let mut kvs = map.range((min, max)).unwrap().map(|(&k, &v)| (k, v));
         let mut pairs = (0..size).map(|i| (i, i));
 
         for (kv, pair) in kvs.by_ref().zip(pairs.by_ref()) {
@@ -912,7 +924,7 @@ fn test_range_borrowed_key() {
     map.insert("coyote".to_string(), 3).unwrap();
     map.insert("dingo".to_string(), 4).unwrap();
     // NOTE: would like to use simply "b".."d" here...
-    let mut iter = map.range::<str, _>((Included("b"), Excluded("d")));
+    let mut iter = map.range::<str, _>((Included("b"), Excluded("d"))).unwrap();
     assert_eq!(iter.next(), Some((&"baboon".to_string(), &2)));
     assert_eq!(iter.next(), Some((&"coyote".to_string(), &3)));
     assert_eq!(iter.next(), None);
@@ -929,6 +941,7 @@ fn test_range() {
         for j in (i..size).step_by(step) {
             let mut kvs = map
                 .range((Included(&i), Included(&j)))
+                .unwrap()
                 .map(|(&k, &v)| (k, v));
             let mut pairs = (i..=j).map(|i| (i, i));
 
@@ -952,6 +965,7 @@ fn test_range_mut() {
         for j in (i..size).step_by(step) {
             let mut kvs = map
                 .range_mut((Included(&i), Included(&j)))
+                .unwrap()
                 .map(|(&k, &mut v)| (k, v));
             let mut pairs = (i..=j).map(|i| (i, i));
 
@@ -965,37 +979,51 @@ fn test_range_mut() {
     map.check();
 }
 
-#[should_panic(expected = "range start is greater than range end in BTreeMap")]
 #[test]
-fn test_range_panic_1() {
+fn test_range_error_1() {
     let mut map = new_map();
     map.insert(3, "a").unwrap();
     map.insert(5, "b").unwrap();
     map.insert(8, "c").unwrap();
 
-    let _invalid_range = map.range((Included(&8), Included(&3)));
+    assert_eq!(
+        map.range((Included(&8), Included(&3))).unwrap_err(),
+        RangeError::StartGreaterThanEnd
+    );
+    assert_eq!(
+        map.range_mut((Included(&8), Included(&3))).unwrap_err(),
+        RangeError::StartGreaterThanEnd
+    );
 }
 
-#[should_panic(expected = "range start and end are equal and excluded in BTreeMap")]
 #[test]
-fn test_range_panic_2() {
+fn test_range_error_2() {
     let mut map = new_map();
     map.insert(3, "a").unwrap();
     map.insert(5, "b").unwrap();
     map.insert(8, "c").unwrap();
 
-    let _invalid_range = map.range((Excluded(&5), Excluded(&5)));
+    assert_eq!(
+        map.range((Excluded(&5), Excluded(&5))).unwrap_err(),
+        RangeError::EmptyExcludedRange
+    );
+    assert_eq!(
+        map.range_mut((Excluded(&5), Excluded(&5))).unwrap_err(),
+        RangeError::EmptyExcludedRange
+    );
 }
 
-#[should_panic(expected = "range start and end are equal and excluded in BTreeMap")]
 #[test]
-fn test_range_panic_3() {
+fn test_range_error_3() {
     let mut map: BTreeMap<i32, ()> = new_map();
     map.insert(3, ()).unwrap();
     map.insert(5, ()).unwrap();
     map.insert(8, ()).unwrap();
 
-    let _invalid_range = map.range((Excluded(&5), Excluded(&5)));
+    assert_eq!(
+        map.range((Excluded(&5), Excluded(&5))).unwrap_err(),
+        RangeError::EmptyExcludedRange
+    );
 }
 
 #[test]
@@ -1004,9 +1032,9 @@ fn test_retain() {
 
     map.retain(|&k, _| k % 2 == 0);
     assert_eq!(map.len(), 50);
-    assert_eq!(map[&2], 20);
-    assert_eq!(map[&4], 40);
-    assert_eq!(map[&6], 60);
+    assert_eq!(map.get(&2), Some(&20));
+    assert_eq!(map.get(&4), Some(&40));
+    assert_eq!(map.get(&6), Some(&60));
 }
 
 mod test_extract_if {
@@ -1344,25 +1372,25 @@ fn test_borrow() {
     {
         let mut map = new_map();
         map.insert("0".to_string(), 1).unwrap();
-        assert_eq!(map["0"], 1);
+        assert_eq!(map.get("0"), Some(&1));
     }
 
     {
         let mut map = new_map();
         map.insert(Box::new(0), 1).unwrap();
-        assert_eq!(map[&0], 1);
+        assert_eq!(map.get(&0), Some(&1));
     }
 
     {
         let mut map = new_map();
         map.insert(Box::new([0, 1]) as Box<[i32]>, 1).unwrap();
-        assert_eq!(map[&[0, 1][..]], 1);
+        assert_eq!(map.get(&[0, 1][..]), Some(&1));
     }
 
     {
         let mut map = new_map();
         map.insert(Rc::new(0), 1).unwrap();
-        assert_eq!(map[&0], 1);
+        assert_eq!(map.get(&0), Some(&1));
     }
 
     #[allow(dead_code)]
@@ -1474,9 +1502,9 @@ fn test_extend_ref() {
     a.extend_ref(&b).unwrap();
 
     assert_eq!(a.len(), 3);
-    assert_eq!(a[&1], "one");
-    assert_eq!(a[&2], "two");
-    assert_eq!(a[&3], "three");
+    assert_eq!(a.get(&1), Some(&"one"));
+    assert_eq!(a.get(&2), Some(&"two"));
+    assert_eq!(a.get(&3), Some(&"three"));
     a.check();
 }
 
@@ -1964,14 +1992,14 @@ fn test_occupied_entry_key() {
     assert_eq!(a.height(), None);
     a.insert(key, value).unwrap();
     assert_eq!(a.len(), 1);
-    assert_eq!(a[key], value);
+    assert_eq!(a.get(key), Some(&value));
 
     match a.entry(key) {
         Vacant(_) => panic!(),
         Occupied(e) => assert_eq!(key, *e.key()),
     }
     assert_eq!(a.len(), 1);
-    assert_eq!(a[key], value);
+    assert_eq!(a.get(key), Some(&value));
     a.check();
 }
 
@@ -1990,7 +2018,7 @@ fn test_vacant_entry_key() {
         }
     }
     assert_eq!(a.len(), 1);
-    assert_eq!(a[key], value);
+    assert_eq!(a.get(key), Some(&value));
     a.check();
 }
 
@@ -2201,9 +2229,9 @@ macro_rules! create_append_test {
 
             for i in 0..$len {
                 if i < 5 {
-                    assert_eq!(a[&i], i);
+                    assert_eq!(a.get(&i), Some(&i));
                 } else {
-                    assert_eq!(a[&i], 2 * i);
+                    assert_eq!(a.get(&i), Some(&(2 * i)));
                 }
             }
 
@@ -2266,14 +2294,14 @@ macro_rules! create_merge_test {
 
             for i in 0..cmp::max($len, 8) {
                 if i < 5 {
-                    assert_eq!(a[&i], i);
+                    assert_eq!(a.get(&i), Some(&i));
                 } else {
                     if i < cmp::min($len, 8) {
-                        assert_eq!(a[&i], i + 2 * i);
+                        assert_eq!(a.get(&i), Some(&(i + 2 * i)));
                     } else if i >= $len {
-                        assert_eq!(a[&i], i);
+                        assert_eq!(a.get(&i), Some(&i));
                     } else {
-                        assert_eq!(a[&i], 2 * i);
+                        assert_eq!(a.get(&i), Some(&(2 * i)));
                     }
                 }
             }

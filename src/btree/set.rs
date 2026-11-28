@@ -15,6 +15,8 @@
 //!   and set-operator traits are not implemented. Fallible inherent equivalents
 //!   are provided (`clone_in`, `from_iter_in`, `from_array_in`, `extend`,
 //!   `extend_ref`, and `*_in` set operations).
+//! * Cursor navigation/removal return `Option`; cursor insertion returns
+//!   `Result<_, InsertError>`.
 //!
 //! The set is a thin wrapper around the fallible [`BTreeMap`] in this crate; no
 //! node or search code is duplicated.
@@ -34,7 +36,7 @@ use super::set_val::SetValZST;
 use crate::alloc::Alloc;
 use crate::raw_vec::ReserveError;
 
-pub use super::map::{InsertError, UnorderedKeyError};
+pub use super::map::{InsertError, RangeError, UnorderedKeyError};
 
 mod entry;
 
@@ -53,31 +55,6 @@ pub use entry::{Entry, OccupiedEntry, VacantEntry};
 pub struct BTreeSet<T> {
     map: BTreeMap<T, SetValZST>,
 }
-
-/// Error returned by [`BTreeSet::range`] for an invalid range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RangeError {
-    /// The range's start bound is greater than its end bound.
-    StartGreaterThanEnd,
-    /// Both bounds are `Excluded` and equal, which describes an empty range.
-    EmptyExcludedRange,
-}
-
-impl fmt::Display for RangeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            RangeError::StartGreaterThanEnd => {
-                f.write_str("range start is greater than range end in BTreeSet")
-            }
-            RangeError::EmptyExcludedRange => {
-                f.write_str("range start and end are equal and excluded in BTreeSet")
-            }
-        }
-    }
-}
-
-impl Error for RangeError {}
 
 /// Error returned by [`BTreeSet::get_or_insert_with`].
 #[derive(Debug)]
@@ -413,29 +390,13 @@ impl<T: Ord> BTreeSet<T> {
         R: RangeBounds<K>,
     {
         // Capture the bounds exactly once: a `RangeBounds` implementation is
-        // allowed to return different bounds on each call, and passing the
-        // captured pair on prevents such an implementation from defeating the
-        // validation below.
+        // allowed to return different bounds on each call. Validation happens
+        // in `BTreeMap::range` on the captured pair.
         let start = range.start_bound();
         let end = range.end_bound();
-        Self::check_bounds(start, end)?;
         Ok(Range {
-            iter: self.map.range((start, end)),
+            iter: self.map.range((start, end))?,
         })
-    }
-
-    fn check_bounds<K: ?Sized + Ord>(start: Bound<&K>, end: Bound<&K>) -> Result<(), RangeError> {
-        match (start, end) {
-            (Bound::Excluded(s), Bound::Excluded(e)) if s == e => {
-                Err(RangeError::EmptyExcludedRange)
-            }
-            (Bound::Included(s) | Bound::Excluded(s), Bound::Included(e) | Bound::Excluded(e))
-                if s > e =>
-            {
-                Err(RangeError::StartGreaterThanEnd)
-            }
-            _ => Ok(()),
-        }
     }
 
     /// Visits the elements representing the difference, i.e., the elements

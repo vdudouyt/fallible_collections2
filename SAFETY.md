@@ -46,5 +46,29 @@ Loom, fuzzing, and a 32-bit target.
   rayon/crossbeam-epoch global worker pool leaves threads running when the
   Miri process ends. They run under ASan and the normal suite. Upstream already
   marks `set.rs` and `hasher.rs` as `cfg(not(miri))`.
-- The `panic-free` API rule is not yet implemented; the crate still has the
+- The `panic-free` API rule is not yet implemented crate-wide. `BTreeMap` and
+  `BTreeSet` have been reworked (see below); other modules still have the
   documented indexing/bounds/refcount panics.
+
+## B-tree panic-free audit
+
+Public `BTreeMap`/`BTreeSet` operations do not panic on invalid input or key
+absence:
+
+- `BTreeMap::range` / `range_mut` and `BTreeSet::range` validate the captured
+  bounds once and return `RangeError` (`StartGreaterThanEnd`,
+  `EmptyExcludedRange`).
+- `Index`/`IndexMut` are not implemented; `get`/`get_mut` return `Option`.
+- Entry insertion, `append`, `merge`, `split_off`, `clone_in`, `from_iter_in`,
+  `from_array_in`, `extend`, and cursor insertion return `Result`.
+- `BTreeSet::get_or_insert_with` returns `GetOrInsertError::KeyMismatch` where
+  the standard library asserts the produced value equals the query.
+- Cursor navigation and removal return `Option`.
+
+The remaining hard checks are private node-layout invariants in
+`src/btree/node.rs`, `remove.rs`, `fix.rs`, and `split.rs`, plus the private
+`unsafe` navigation helpers in `src/btree/navigate.rs`. They are not reachable
+from safe code: every mutation splits a full node before pushing, merges only
+after `can_merge()`, and descends only through equal-height children. They are
+kept as runtime checks because they delimit `MaybeUninit` array writes; the
+`#[doc(hidden)]` `__check_invariants` hook is test-only and panics by design.

@@ -77,7 +77,11 @@ impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Lea
     /// If not found, returns an `Err` with the leaf edge matching the entire
     /// range.
     ///
-    /// As a diagnostic service, panics if the range specifies impossible bounds.
+    /// # Preconditions
+    ///
+    /// The caller must have validated the range bounds (see
+    /// [`check_range_bounds`](super::map::check_range_bounds)). Invalid bounds
+    /// do not panic; they simply yield an unspecified, possibly empty range.
     ///
     /// The result is meaningful only if the tree is ordered by key.
     pub(super) fn search_tree_for_bifurcation<'r, Q: ?Sized, R>(
@@ -101,17 +105,6 @@ impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Lea
         // Inlining these variables should be avoided. We assume the bounds reported by `range`
         // remain the same, but an adversarial implementation could change between calls (#81138).
         let (start, end) = (range.start_bound(), range.end_bound());
-        match (start, end) {
-            (Bound::Excluded(s), Bound::Excluded(e)) if s == e => {
-                panic!("range start and end are equal and excluded in BTreeMap")
-            }
-            (Bound::Included(s) | Bound::Excluded(s), Bound::Included(e) | Bound::Excluded(e))
-                if s > e =>
-            {
-                panic!("range start is greater than range end in BTreeMap")
-            }
-            _ => {}
-        }
         let mut lower_bound = SearchBound::from_range(start);
         let mut upper_bound = SearchBound::from_range(end);
         loop {

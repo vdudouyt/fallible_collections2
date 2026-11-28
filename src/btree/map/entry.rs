@@ -258,10 +258,14 @@ impl<'a, K: Ord, V> VacantEntry<'a, K, V> {
                 handle.insert_recursing(self.key, value, self.alloc, |ins, root_node| {
                     // SAFETY: Pushing a new root node doesn't invalidate
                     // handles to existing nodes.
+                    //
+                    // The root is necessarily `Some` once a split reaches this
+                    // point; skipping the impossible case keeps this panic-free.
                     let map = unsafe { self.dormant_map.reborrow() };
-                    let root = map.root.as_mut().unwrap(); // same as ins.left
-                    let mut parent = root.push_internal_level_with(root_node);
-                    parent.push(ins.kv.0, ins.kv.1, ins.right);
+                    if let Some(root) = map.root.as_mut() {
+                        let mut parent = root.push_internal_level_with(root_node);
+                        parent.push(ins.kv.0, ins.kv.1, ins.right);
+                    }
                 })?
             }
         };
@@ -364,8 +368,11 @@ impl<'a, K: Ord, V> OccupiedEntry<'a, K, V> {
         let map = unsafe { self.dormant_map.awaken() };
         map.length -= 1;
         if emptied_internal_root {
-            let root = map.root.as_mut().unwrap();
-            root.pop_internal_level(self.alloc);
+            // The root is necessarily `Some` here; skipping the impossible
+            // case keeps this path panic-free.
+            if let Some(root) = map.root.as_mut() {
+                root.pop_internal_level(self.alloc);
+            }
         }
         old_kv
     }
