@@ -10,6 +10,7 @@
 
 pub mod alloc;
 pub mod arc;
+pub mod binary_heap;
 pub mod boxed;
 mod btree;
 pub mod c_string;
@@ -27,6 +28,7 @@ pub mod vec_deque;
 
 pub use alloc::Alloc;
 pub use arc::{Arc, Weak as ArcWeak};
+pub use binary_heap::BinaryHeap;
 pub use boxed::{Box, BoxedArrayIntoIter};
 pub use btree::{
     BTreeMap, BTreeSet, Entry, InsertError, OccupiedEntry, OccupiedError, UnorderedKeyError,
