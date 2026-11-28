@@ -183,3 +183,28 @@ fn counting_allocator_reallocates_and_frees() {
     assert_eq!(REALLOCS.load(Ordering::SeqCst), 1);
     assert_eq!(FREES.load(Ordering::SeqCst), 1);
 }
+
+// The upstream tests `zst_reserve_panic` and `zst_reserve_exact_panic` expect
+// a panic. The fallible API reports the same condition as an error instead, so
+// the tests keep their upstream names and assert the error.
+#[test]
+fn zst_reserve_panic() {
+    struct Zst;
+    let mut v: RawVec<Zst> = RawVec::new_in(Alloc::SYSTEM);
+    assert_eq!(
+        v.reserve(101, usize::MAX - 100),
+        Err(ReserveError::CapacityOverflow)
+    );
+    zst_sanity(&v);
+}
+
+#[test]
+fn zst_reserve_exact_panic() {
+    struct Zst;
+    let mut v: RawVec<Zst> = RawVec::new_in(Alloc::SYSTEM);
+    assert_eq!(
+        v.reserve_exact(101, usize::MAX - 100),
+        Err(ReserveError::CapacityOverflow)
+    );
+    zst_sanity(&v);
+}
