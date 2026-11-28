@@ -73,11 +73,18 @@ allowed to use nightly features.
   fully-qualified call on a DST should use turbofish
   (`Arc::<[T]>::make_mut(...)`).
 * `Weak::new_in` represents the empty `Weak` with `None` internally.
-  `Weak::as_ptr` on an empty `Weak` panics in this port; std returns a sentinel
-  pointer. `Weak::from_raw_in` accepts a null payload pointer as the empty
-  `Weak` encoding.
-* Reference-count overflow panics with `"Arc counter overflow"`; std aborts in
-  `Arc::clone`.
+  **`Weak::as_ptr` returns `Option<*const T>`**: `None` for the empty `Weak`
+  (std returns a null sentinel pointer) and `Some(ptr)` for a live weak
+  pointer. This is the only signature change made for the panic-free rule.
+  `Weak::into_raw`/`into_raw_with_allocator` still return a null pointer for
+  the empty `Weak`, and `Weak::from_raw_in` accepts null as that encoding.
+* **Panic-free.** No safe `Arc`/`Weak` operation panics. Constructors,
+  `make_mut`, and `Arc::<[T]>::into_array` report failure as `Result`.
+  Reference-count overflow in `Arc::clone`, `Arc::downgrade`, or
+  `Weak::upgrade` aborts through `libc::abort()`; it does not panic and cannot
+  unwind. This matches `std`, which aborts in `Arc::clone`; a wrapped count
+  would otherwise free the allocation while references are still alive. Only
+  internal `debug_assert!`s (for invariants the safe API cannot break) remain.
 * `UniqueArc`, `Arc::new_cyclic`'s infallible form, `Arc::map`/`try_map`,
   `Arc<CStr>` defaults, `Default` statics for empty slices, and the nightly
   `CloneToUninit`-based `clone_from_ref` helpers are not ported.

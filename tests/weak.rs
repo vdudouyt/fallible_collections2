@@ -410,6 +410,44 @@ fn test_new_weak() {
 }
 
 #[test]
+fn weak_as_ptr_empty_is_none() {
+    // Panic-free replacement for std's null sentinel: an empty `Weak` reports
+    // `None`, while a live weak pointer reports `Some`.
+    let empty: Weak<usize> = Weak::new_in(A);
+    assert!(empty.as_ptr().is_none());
+    assert!(Weak::into_raw(empty).is_null());
+
+    let value = arc(7usize);
+    let live = Arc::downgrade(&value);
+    let ptr = live.as_ptr().expect("live weak pointer has a payload");
+    assert_eq!(unsafe { *ptr }, 7);
+
+    // `into_raw`/`from_raw_in` keep the empty encoding as a null pointer.
+    let empty: Weak<usize> = Weak::new_in(A);
+    let raw = Weak::into_raw(empty);
+    let empty = unsafe { Weak::from_raw_in(raw, A) };
+    assert!(empty.upgrade().is_none());
+    assert!(empty.as_ptr().is_none());
+}
+
+#[test]
+fn weak_empty_unsized_as_ptr_and_into_raw() {
+    // An empty DST `Weak` must also stay panic-free: the raw-pointer
+    // round-trip preserves the metadata instead of requiring a synthesized
+    // null fat pointer.
+    let empty: Weak<dyn Any> =
+        unsafe { Weak::from_raw_in(std::ptr::null::<u8>() as *const dyn Any, A) };
+    assert!(empty.as_ptr().is_none());
+    assert!(empty.upgrade().is_none());
+
+    let raw = Weak::into_raw(empty);
+    assert!(raw.cast::<()>().is_null());
+    let empty = unsafe { Weak::from_raw_in(raw, A) };
+    assert!(empty.upgrade().is_none());
+    assert!(empty.as_ptr().is_none());
+}
+
+#[test]
 fn test_ptr_eq() {
     let five = arc(5);
     let same_five = five.clone();
@@ -465,6 +503,8 @@ fn test_clone_from_slice() {
     assert_eq!(&r[..], s);
 }
 
+// `should_panic` is intentional: the panic is raised by the user
+// `Clone` implementation, not by the library API itself.
 #[test]
 #[should_panic]
 fn test_clone_from_slice_panic() {

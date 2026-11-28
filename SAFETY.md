@@ -8,7 +8,7 @@ Loom, fuzzing, and a 32-bit target.
 
 | Configuration | Command | Result |
 |---|---|---|
-| Stable debug | `cargo test` | 1239 passed |
+| Stable debug | `cargo test` | 1242 passed |
 | Stable release | `cargo test --release` | all passed |
 | Vendored hashbrown | `cargo test --manifest-path vendor/hashbrown/Cargo.toml` | 113 tests + 275 doc-tests passed |
 | Miri, Stacked Borrows | `cargo +nightly miri test` | full suite passed, including `arc_drop_dereferenceable_race` |
@@ -46,5 +46,11 @@ Loom, fuzzing, and a 32-bit target.
   rayon/crossbeam-epoch global worker pool leaves threads running when the
   Miri process ends. They run under ASan and the normal suite. Upstream already
   marks `set.rs` and `hasher.rs` as `cfg(not(miri))`.
-- The `panic-free` API rule is not yet implemented; the crate still has the
-  documented indexing/bounds/refcount panics.
+- The `panic-free` rule is enforced for `Box`, `Rc`/`Weak`, and `Arc`/`Weak`:
+  no safe operation in those modules panics. Invalid or unavailable values are
+  reported as `Option`/`Result` (`arc::Weak::as_ptr` returns `Option`), and
+  reference-count overflow calls `libc::abort()` instead of panicking, exactly
+  like `std`. Aborting is not a panic and cannot unwind. The remaining
+  `debug_assert!`s in those modules check internal invariants that the safe API
+  cannot violate. User-supplied `Clone`/`Drop` implementations may still panic;
+  the containers remain memory-safe and free their allocations in that case.

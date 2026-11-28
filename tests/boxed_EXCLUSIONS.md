@@ -63,6 +63,12 @@ implementations are used).
 
 ## Behavior deviations
 
+* **Panic-free.** No safe `Box`/`BoxedArrayIntoIter` operation panics: all
+  allocating operations return `Result`, length-mismatched conversions return
+  `Err(original)`, and raw-pointer/metadata operations are `unsafe` with their
+  preconditions documented. The only panics come from user code (an element
+  `Clone`/`Drop`, an `Any` value's destructor, or a `Box::map` closure); the
+  allocation is still freed in those cases.
 * `Box<T>` stores the three-pointer (word-sized on this target: 24-byte)
   `Alloc` inline, so it is four words rather than std's one word. It is still
   non-null, aligned, and ABI-transparent for nothing; do not pass it through

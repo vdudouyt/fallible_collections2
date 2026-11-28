@@ -93,6 +93,17 @@ fn weak_as_ptr_roundtrip() {
 }
 
 #[test]
+fn weak_as_ptr_empty_is_dangling_sentinel() {
+    // The empty `Weak` uses the documented dangling sentinel rather than
+    // panicking; `RcBox` is at least 2-aligned, so this address is never real.
+    let empty: Weak<u32> = Weak::new_in(A);
+    assert_eq!(empty.as_ptr().cast::<()>() as usize, usize::MAX);
+    assert!(empty.upgrade().is_none());
+    assert_eq!(empty.strong_count(), 0);
+    assert_eq!(empty.weak_count(), 0);
+}
+
+#[test]
 fn slice_into_array_and_back() {
     let slice: Rc<[u32]> = Rc::<[u32]>::from_slice_in(&[1, 2, 3], A).unwrap();
     let array: Rc<[u32; 3]> = slice.into_array().unwrap();
