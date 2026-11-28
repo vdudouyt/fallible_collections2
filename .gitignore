@@ -1,1 +1,3 @@
 /target
+/vendor/hashbrown/target/
+/vendor/hashbrown/Cargo.lock

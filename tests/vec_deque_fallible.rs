@@ -199,3 +199,21 @@ fn zst_never_allocates() {
     drop(d);
     assert_eq!(FREES.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn shrink_failure_is_returned_not_unwound() {
+    let _guard = reset();
+
+    let mut d = VecDeque::with_capacity_in(20, MOCK).unwrap();
+    d.extend(0..10).unwrap();
+    assert!(d.capacity() > d.len());
+
+    FAIL_NEXT.store(true, Ordering::SeqCst);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.shrink_to_fit()));
+    assert!(result.is_ok(), "allocation failure must not unwind");
+    assert_eq!(result.unwrap(), Err(ReserveError::AllocationFailed));
+    assert_eq!(
+        d.iter().copied().collect::<std::vec::Vec<_>>(),
+        (0..10).collect::<std::vec::Vec<_>>()
+    );
+}

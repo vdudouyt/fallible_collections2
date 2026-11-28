@@ -70,3 +70,6 @@ impl<'a, T> DormantMutRef<'a, T> {
         unsafe { &*self.ptr.as_ptr() }
     }
 }
+
+#[cfg(test)]
+mod tests;
