@@ -8,6 +8,7 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use fallible_collections2::hash_set::GetOrInsertError;
 use fallible_collections2::{Alloc, HashSet, ReserveError};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -180,10 +181,10 @@ fn entry_and_get_or_insert_failures_are_reported() {
     assert!(set.is_empty());
 
     fail_next();
-    assert_eq!(
+    assert!(matches!(
         set.get_or_insert_with(&3, |&v| v).err(),
-        Some(ReserveError::AllocationFailed)
-    );
+        Some(GetOrInsertError::Reserve(ReserveError::AllocationFailed))
+    ));
     assert!(set.is_empty());
 
     recover();

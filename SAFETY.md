@@ -8,7 +8,7 @@ Loom, fuzzing, and a 32-bit target.
 
 | Configuration | Command | Result |
 |---|---|---|
-| Stable debug | `cargo test` | 1239 passed |
+| Stable debug | `cargo test` | 1241 passed |
 | Stable release | `cargo test --release` | all passed |
 | Vendored hashbrown | `cargo test --manifest-path vendor/hashbrown/Cargo.toml` | 113 tests + 275 doc-tests passed |
 | Miri, Stacked Borrows | `cargo +nightly miri test` | full suite passed, including `arc_drop_dereferenceable_race` |
@@ -46,5 +46,13 @@ Loom, fuzzing, and a 32-bit target.
   rayon/crossbeam-epoch global worker pool leaves threads running when the
   Miri process ends. They run under ASan and the normal suite. Upstream already
   marks `set.rs` and `hasher.rs` as `cfg(not(miri))`.
-- The `panic-free` API rule is not yet implemented; the crate still has the
-  documented indexing/bounds/refcount panics.
+- The `panic-free` API rule is implemented for `HashMap` and `HashSet`:
+  indexing is not implemented (use `get`), and operations that `std` documents
+  as panicking (`get_disjoint_mut` with duplicate keys, `get_or_insert_with`
+  with a mismatched key) return errors instead. Other ports still carry the
+  documented indexing/bounds/refcount panics until they are reworked.
+- Vendored `hashbrown` contains internal invariant `panic!`/`unreachable!`/
+  `assert!` sites. They are third-party internals and are out of scope; the
+  wrapper checks its inputs (for example, duplicate keys for
+  `get_disjoint_mut`) so that those panic paths are not reachable through the
+  safe API.

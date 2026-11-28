@@ -15,6 +15,15 @@
 //! handled by the already-tested fallible `Vec`, so this module contains no
 //! unsafe code. Allocation is always fallible and reported through
 //! [`ReserveError`].
+//!
+//! # Panics
+//!
+//! There is no public entry point here; every helper is `pub(crate)`. The few
+//! `expect`/indexing operations below rely on invariants established by the
+//! callers (for example, [`HashTable::value_at`] is only called with an index
+//! returned by [`HashTable::find`], which is occupied by construction). They
+//! are therefore unreachable from the public [`HashSet`](crate::HashSet) API,
+//! including for user types with inconsistent `Hash`/`Eq` implementations.
 
 use core::borrow::Borrow;
 use core::hash::{BuildHasher, Hash};
@@ -115,6 +124,10 @@ impl<T, S> HashTable<T, S> {
     }
 
     /// Returns a reference to the value at slot `index`, which must be full.
+    ///
+    /// Invariant: `index` comes from a successful `find`/`entry` lookup, so the
+    /// slot is occupied. The `expect` below is therefore unreachable from the
+    /// public API.
     #[inline]
     pub(crate) fn value_at(&self, index: usize) -> &T {
         self.buckets[index].as_ref().expect("slot is occupied")
@@ -312,6 +325,9 @@ impl<T: Hash + Eq, S: BuildHasher> HashTable<T, S> {
 
     /// Removes the value at `index`, then repairs the probe sequence with
     /// backward-shift deletion.
+    ///
+    /// Invariant: callers pass an occupied `index` (from `find`, the `retain`
+    /// scan, or an `OccupiedEntry`), so the `expect` is unreachable.
     pub(crate) fn remove_index(&mut self, index: usize) -> T {
         let value = self.buckets[index]
             .take()
@@ -321,6 +337,9 @@ impl<T: Hash + Eq, S: BuildHasher> HashTable<T, S> {
         value
     }
 
+    /// Backward-shift deletion through a hole known to be empty.
+    ///
+    /// Invariant: `hole < buckets.len()` and that slot is empty.
     pub(crate) fn backshift(&mut self, hole: usize) {
         let mask = self.buckets.len() - 1;
         let mut hole = hole;

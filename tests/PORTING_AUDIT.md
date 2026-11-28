@@ -10,9 +10,9 @@ checked against the upstream tree.
 | `Vec` | `alloctests/tests/vec.rs`, `alloc/src/raw_vec/tests.rs` | 154 + 6 | All 154 `Vec` tests and all 6 `raw_vec` tests present by name; 137 `Vec` tests enabled, 17 disabled (documented in `tests/EXCLUSIONS.md`). The two upstream ZST reserve-panic tests keep their names but assert `Err(CapacityOverflow)`. |
 | `VecDeque` | `alloc/src/collections/vec_deque/tests.rs`, `alloctests/tests/vec_deque.rs` | 49 + 115 | All 164 present and enabled. The 7 `#[bench]` functions are not tests. |
 | `VecDeque` alloc-error | `alloctests/tests/vec_deque_alloc_error.rs` | 1 | Adapted to the fallible API as `shrink_failure_is_returned_not_unwound` (the upstream test expects `handle_alloc_error` to unwind; ours returns `Err`). |
-| `HashMap` | `std/src/collections/hash/map/tests.rs` | 52 | All ported; plus 10 fallible, 1 `eq_diff_len`, 1 Vec regression test. |
+| `HashMap` | `std/src/collections/hash/map/tests.rs` | 52 | All ported; plus 10 fallible, 1 `eq_diff_len`, 1 Vec regression, and 1 panic-free `get_disjoint_mut` test. |
 | `HashMap` (vendored hashbrown) | `vendor/hashbrown-0.17.1` (`src/map.rs`, `src/raw.rs`, `src/raw_entry.rs`, `src/table.rs`, `tests/*.rs`) | 105 unit + 8 integration + 275 doc-tests | Vendored tests included under `vendor/hashbrown/tests`; all pass. Run with `cargo test --manifest-path vendor/hashbrown/Cargo.toml`. |
-| `HashSet` | `std/src/collections/hash/set/tests.rs` | 25 | All ported; plus selected hashbrown set/stress tests and 12 fallible tests. |
+| `HashSet` | `std/src/collections/hash/set/tests.rs` | 25 | All ported; plus selected hashbrown set/stress tests, 12 fallible tests, and 1 panic-free key-mismatch test. |
 | `BTreeMap` | `alloc/src/collections/btree/map/tests.rs` | 117 attributes → 136 tests | All 136 generated tests present. |
 | `BTreeMap` internals | `btree/node/tests.rs`, `btree/borrow/tests.rs` | 3 + 1 | Ported as unit tests (`src/btree/node/tests.rs`, `src/btree/borrow/tests.rs`). |
 | `Box` | `alloctests/tests/boxed.rs`, `misc_tests.rs`, `slice.rs` (Box cases), `test_boxed_hasher` | 22 | 21 enabled, 1 disabled (`InPlaceIterable` specialization). `ThinBox` (3 tests) is a separate, unrequested type. |
@@ -38,10 +38,10 @@ Not ported yet: `ThinBox` (unstable).
 
 ## Totals
 
-- Top-level crate (`cargo test`): **1239 tests**, all passing.
+- Top-level crate (`cargo test`): **1241 tests**, all passing.
 - Vendored hashbrown (`cargo test --manifest-path vendor/hashbrown/Cargo.toml`):
   **113 tests + 275 doc-tests**, all passing.
-- Combined: **1352 test functions + 275 hashbrown doc-tests**.
+- Combined: **1354 test functions + 275 hashbrown doc-tests**.
 
 The Miri-only Arc test `arc_drop_dereferenceable_race` is present under
 `#[cfg(miri)]` and passes under `cargo +nightly miri test --test weak

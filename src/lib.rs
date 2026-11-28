@@ -41,8 +41,8 @@ pub use c_string::{
 };
 pub use cow::{Cow, FallibleToOwned};
 pub use ffi::{OsStr, OsString};
-pub use hash_map::{DefaultHasher, HashMap, RandomState};
-pub use hash_set::HashSet;
+pub use hash_map::{DefaultHasher, GetDisjointMutError, HashMap, RandomState};
+pub use hash_set::{GetOrInsertError, HashSet};
 pub use linked_list::{LinkedList, ListError};
 pub use path::{
     Ancestors, Component, Components, Display as PathDisplay, Iter as PathIter, NormalizeError,

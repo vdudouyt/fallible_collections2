@@ -10,13 +10,33 @@
   `library/alloctests/tests/vec.rs`,
 * 10 additional allocation-failure tests specific to this fallible port.
 
-**Enabled: 65. Disabled: 0.**
+**Enabled: 66. Disabled: 0.**
 
 Two standard attributes are preserved unchanged because they are
 environment-dependent, not because a test was dropped: `test_try_reserve` is
 `#[cfg_attr(miri, ignore)]` / `#[cfg_attr(target_os = "android", ignore)]`,
 and the three `extract_if` panic tests are ignored when the panic strategy is
 `abort`. These match the standard library test suite exactly.
+
+## Panic-free adaptations
+
+`HashMap` no longer implements `Index`/`IndexMut`, because indexing is a
+public-API panic. Every test that used `map[&key]` reads through
+`map.get(&key)` instead (and asserts `Some(&value)` or `None`). In particular,
+the upstream `test_index_nonexistent` keeps its name but is no longer
+`#[should_panic]`; it asserts that `get` returns `None`. A new
+`test_get_disjoint_mut` covers the panic-free disjoint-access API.
+
+`get_disjoint_mut` returns
+`Result<[Option<&mut V>; N], GetDisjointMutError>` instead of panicking when
+two query keys compare equal. It rejects duplicate keys before delegating to
+the vendored hashbrown routine, so hashbrown's internal duplicate-bucket panic
+is unreachable. (The standard library and hashbrown panic in that case.)
+
+Vendored hashbrown internals may still contain invariant `panic!`,
+`unreachable!`, and `assert!` sites. Those are third-party internals and are
+out of scope for this port; they are not reachable through the wrapper's
+contract for well-formed tables.
 
 ## API adaptations (all tests still run)
 
@@ -32,6 +52,8 @@ and the three `extract_if` panic tests are ignored when the panic strategy is
 | `test_try_reserve` | Calls the fallible `reserve` directly and matches `ReserveError::{CapacityOverflow, AllocationFailed}` instead of `TryReserveErrorKind`. |
 | `test_entry_take_doesnt_corrupt` | Uses a small deterministic LCG instead of the `rand`/`test_rng` test helpers (keeps the port dependency-free; the test only needs a pseudo-random key sequence). |
 | `test_extend_ref` | `Extend` is not implemented; calls the fallible inherent `extend` with `b.iter().map(|(&k, &v)| (k, v))`. |
+| `test_index`, `test_index_nonexistent`, `test_extend_ref`, `test_occupied_entry_key`, `test_vacant_entry_key`, `test_retain` | `Index` is not implemented; `map[&k]` became `map.get(&k)`. `test_index_nonexistent` asserts `get(&missing) == None` instead of `#[should_panic]`. |
+| `test_get_disjoint_mut` (new) | Covers the panic-free `get_disjoint_mut`: present keys, absent keys, and the `OverlappingKeys` error for duplicate keys. |
 | `from_array` | `From<[(K, V); N]>` is not implemented; uses `from_iter_in`. |
 | `const_with_hasher` | Still constructs maps in `const` context via `with_hasher_in(..., Alloc::SYSTEM)` (the constructor is `const`). The final `Default::default()` case became an equivalent `with_hasher_in(BuildHasherDefault::new(), Alloc::SYSTEM)` because `Default` is not implemented. |
 | `_assert_hashmap_is_unwind_safe` | Unchanged; confirms the wrapper is still `UnwindSafe`. |
@@ -45,6 +67,12 @@ and the three `extract_if` panic tests are ignored when the panic strategy is
   `or_insert_with_key`, `or_default`, `insert_entry`, and all
   `OccupiedEntry`/`VacantEntry` methods are infallible.
 * `try_reserve` is not implemented: `reserve` is already the fallible operation.
+* `Index`/`IndexMut` are not implemented, because indexing panics on a missing
+  key. Use `get`, which returns `Option<&V>`.
+* `get_disjoint_mut` reports `GetDisjointMutError::OverlappingKeys` instead of
+  panicking when two keys compare equal, and its return type is a `Result`
+  around the array. `get_disjoint_unchecked_mut` remains `unsafe` as in
+  `std`/hashbrown.
 * The default hasher is hashbrown's foldhash-based `DefaultHashBuilder`
   (exposed as `RandomState`), not the standard library's SipHash-1-3
   `RandomState`, because the crate is `no_std`. The public `DefaultHasher` is

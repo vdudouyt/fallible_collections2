@@ -19,10 +19,28 @@ tests for capacity conversion and backward-shift deletion.
 
 | File | Tests |
 |---|---|
-| `tests/hash_set.rs` | 38 (25 ported std tests + 13 additional/ported-elsewhere) |
+| `tests/hash_set.rs` | 39 (25 ported std tests + 14 additional/ported-elsewhere) |
 | `tests/hash_set_fallible.rs` | 12 |
 | `src/hash/mod.rs` unit tests | 2 |
-| **Total for the HashSet port** | **52** |
+| **Total for the HashSet port** | **53** |
+
+## Panic-free adaptations
+
+`HashSet::get_or_insert_with` returns `Result<&T, GetOrInsertError>`. If the
+closure produces a value that is not equivalent to the queried key, it returns
+`GetOrInsertError::KeyMismatch` without inserting anything; the standard
+library and hashbrown assert in that case, which this panic-free port cannot
+do. `GetOrInsertError` also carries `Reserve(ReserveError)` for the ordinary
+allocation-failure path, with a `From<ReserveError>` conversion so `?` works.
+`get_or_insert` has no key to mismatch and keeps returning
+`Result<&T, ReserveError>`.
+
+The rest of the public `HashSet` API does not panic. The internal open-addressing
+table (a `Vec<Option<T>>` with backward-shift deletion) has a few `expect`
+calls in helpers such as `value_at` and `remove_index`; they rely on invariants
+established by the caller (an index returned by `find` is occupied) and are
+unreachable through the safe API, including for inconsistent `Hash`/`Eq`
+implementations.
 
 ## Adaptations (all tests still run)
 
@@ -35,6 +53,7 @@ tests for capacity conversion and backward-shift deletion.
 | `s.insert(v)` / `s.replace(v)` / `s.reserve(n)` / `s.shrink_to_fit()` | Call the fallible methods and `.unwrap()`; they return `Result<_, ReserveError>`. |
 | `(iter).collect::<HashSet<_>>()` | `HashSet::from_iter_in(iter, Alloc::SYSTEM).unwrap()`; `FromIterator` cannot report allocation failure, so it is not implemented. |
 | `s.extend(iter)`, `a.extend(&other)` | `s.extend(iter).unwrap()` for owned items; `extend_ref(&other).unwrap()` for borrowed items. The `Extend` traits are not implemented. |
+| `get_or_insert_with` | Returns `Result<&T, GetOrInsertError>`; `KeyMismatch` replaces the standard library's `assert!` when the closure's value is not equal to the query. |
 | `HashSet::from([...])` | `HashSet::from_array_in([...], Alloc::SYSTEM).unwrap()`. |
 | `const_with_hasher` | `X` uses the const constructor `with_hasher_in((), Alloc::SYSTEM)`. `Y` originally used `Default::default()`, which has no fallible/allocator-aware analogue; it now constructs the same empty set directly. The test still checks that `HashSet::with_hasher_in` is usable in a `const` item with an arbitrary `S`. |
 | `test_from_iter` | The collect result is built with `from_iter_in`; the duplicate-removal and `iter().len()` assertions are unchanged. |
@@ -51,6 +70,7 @@ These are enabled and pass:
 |---|---|
 | `entry_api_occupied_and_vacant` | Exercises the (std-unstable) `Entry` API and verifies `entry` is fallible, `VacantEntry::insert` works, and `OccupiedEntry::remove` preserves capacity. |
 | `get_or_insert_family` | Covers `get_or_insert` and `get_or_insert_with`, including the non-allocating hit path. |
+| `get_or_insert_with_mismatch_is_an_error` | Verifies that a closure producing a non-equivalent value returns `GetOrInsertError::KeyMismatch`, inserts nothing, and does not panic. |
 | `clone_and_extend_in` | Fallible `Clone` (`clone_in`) and owned/borrowed extend replacements. |
 | `shrink_to_keeps_minimum`, `reuse_after_remove_all_and_shrink` | Standard capacity/shrink semantics after removals. |
 | `into_iter_and_drain_respect_drops` | Drop-count and allocator-reuse behavior. |
@@ -64,11 +84,13 @@ These are intentional and do not weaken the ported tests:
 
 1. **Fallible API.** Every allocating operation returns
    `Result<_, ReserveError>`: `insert`, `replace`, `entry`, `get_or_insert`,
-   `get_or_insert_with`, `reserve`, `shrink_to_fit`, `shrink_to`, `extend`,
+   `reserve`, `shrink_to_fit`, `shrink_to`, `extend`,
    `extend_ref`, `with_capacity_in`, `with_capacity_and_hasher_in`,
-   `from_iter_in`, `from_array_in`, and `clone_in`. There is no `try_` prefix,
-   per the crate rules. There is no separate `try_reserve`: `reserve` *is* the
-   fallible operation.
+   `from_iter_in`, `from_array_in`, and `clone_in`.
+   `get_or_insert_with` returns `Result<_, GetOrInsertError>` because it can
+   also report a key mismatch (`GetOrInsertError::Reserve` wraps the allocation
+   error). There is no `try_` prefix, per the crate rules. There is no separate
+   `try_reserve`: `reserve` *is* the fallible operation.
 2. **No default allocator constructors.** `new`, `with_capacity`,
    `with_hasher`, `with_capacity_and_hasher`, `Default`, `FromIterator`,
    `Extend`, `From<[T; N]>`, and `Clone` are not implemented because they
