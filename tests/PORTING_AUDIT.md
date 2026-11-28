@@ -32,12 +32,12 @@ checked against the upstream tree.
 | `alloctests/tests/autotraits.rs` | 5 | Relevant cases ported for `BTreeMap`, `BTreeSet`, `LinkedList`, and `VecDeque`; `BinaryHeap` is not ported. |
 | `alloctests/tests/const_fns.rs` | 1 | Adapted for `Vec::new_in` and `BTreeMap::new_in` in const context. |
 
-Not ported yet: `BinaryHeap`, `ThinBox`, and a general `Cow<T>` (the String port
-contributes a string-specific Cow).
+Not ported yet: `BinaryHeap` and `ThinBox`. A general `Cow<'a, B>` is now
+ported in `src/cow.rs`, with tests in `tests/cow.rs`.
 
 ## Totals
 
-- Top-level crate (`cargo test`): **1141 tests**, all passing.
+- Top-level crate (`cargo test`): **1183 tests**, all passing.
 - Vendored hashbrown (`cargo test --manifest-path vendor/hashbrown/Cargo.toml`):
   **113 tests + 275 doc-tests**, all passing.
 - Combined: **1254 test functions + 275 hashbrown doc-tests**.

@@ -15,6 +15,7 @@ use core::slice::{self, SliceIndex};
 
 use crate::alloc::Alloc;
 use crate::boxed::Box;
+use crate::cow::{Cow, FallibleToOwned};
 use crate::raw_vec::{RawVec, ReserveError};
 
 mod drain;
@@ -1139,5 +1140,50 @@ impl<'a, T> IntoIterator for &'a mut Vec<T> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.as_mut_slice().iter_mut()
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////
+// Fallible `ToOwned` support
+////////////////////////////////////////////////////////////////////////////
+
+/// Fallible counterpart of `impl<T: Clone> ToOwned for [T]` from the standard
+/// library.
+impl<T: Clone> FallibleToOwned for [T] {
+    type Owned = Vec<T>;
+
+    fn to_owned_in(&self, alloc: Alloc) -> Result<Vec<T>, ReserveError> {
+        Vec::from_slice_in(self, alloc)
+    }
+
+    fn clone_into_in(&self, target: &mut Vec<T>, _alloc: Alloc) -> Result<(), ReserveError> {
+        // Reserve before clearing so a failure leaves `target` unchanged.
+        target.reserve(self.len())?;
+        target.clear();
+        target.extend_from_slice(self)
+    }
+}
+
+impl<'a, T: Clone> From<&'a [T]> for Cow<'a, [T]> {
+    fn from(s: &'a [T]) -> Self {
+        Cow::Borrowed(s)
+    }
+}
+
+impl<'a, T: Clone, const N: usize> From<&'a [T; N]> for Cow<'a, [T]> {
+    fn from(s: &'a [T; N]) -> Self {
+        Cow::Borrowed(s as &[_])
+    }
+}
+
+impl<'a, T: Clone> From<Vec<T>> for Cow<'a, [T]> {
+    fn from(v: Vec<T>) -> Self {
+        Cow::Owned(v)
+    }
+}
+
+impl<'a, T: Clone> From<&'a Vec<T>> for Cow<'a, [T]> {
+    fn from(v: &'a Vec<T>) -> Self {
+        Cow::Borrowed(v.as_slice())
     }
 }

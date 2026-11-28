@@ -13,6 +13,7 @@ pub mod arc;
 pub mod boxed;
 mod btree;
 pub mod c_string;
+pub mod cow;
 pub mod ffi;
 mod hash;
 pub mod hash_map;
@@ -36,6 +37,7 @@ pub use c_string::{
     CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, FromVecWithNulError, NewError,
     NulError,
 };
+pub use cow::{Cow, FallibleToOwned};
 pub use ffi::{OsStr, OsString};
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
@@ -47,7 +49,7 @@ pub use path::{
 pub use raw_vec::ReserveError;
 pub use rc::{Rc, Weak};
 pub use string::{
-    Cow, Drain as StringDrain, FromUtf8Error, FromUtf16Error, IndexError, IntoChars, ParseError,
+    Drain as StringDrain, FromUtf8Error, FromUtf16Error, IndexError, IntoChars, ParseError,
     Pattern, String, StringError, ToString,
 };
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};

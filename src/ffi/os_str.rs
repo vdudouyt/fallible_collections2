@@ -20,6 +20,7 @@ use core::str;
 
 use crate::alloc::Alloc;
 use crate::boxed::Box;
+use crate::cow::{Cow, FallibleToOwned};
 use crate::raw_vec::ReserveError;
 use crate::vec::Vec;
 
@@ -667,3 +668,39 @@ macro_rules! impl_cmp_os_str {
 
 impl_cmp_os_str!(OsString, OsStr);
 impl_cmp_os_str!(OsString, &OsStr);
+
+////////////////////////////////////////////////////////////////////////////////
+// Fallible `ToOwned` support
+////////////////////////////////////////////////////////////////////////////////
+
+/// Fallible counterpart of `impl ToOwned for OsStr` from the standard library.
+impl FallibleToOwned for OsStr {
+    type Owned = OsString;
+
+    fn to_owned_in(&self, alloc: Alloc) -> Result<OsString, ReserveError> {
+        self.to_os_string_in(alloc)
+    }
+
+    fn clone_into_in(&self, target: &mut OsString, _alloc: Alloc) -> Result<(), ReserveError> {
+        // `clone_into` reuses the target's own allocator and spare capacity.
+        target.clone_from_in(self)
+    }
+}
+
+impl<'a> From<&'a OsStr> for Cow<'a, OsStr> {
+    fn from(s: &'a OsStr) -> Self {
+        Cow::Borrowed(s)
+    }
+}
+
+impl From<OsString> for Cow<'_, OsStr> {
+    fn from(s: OsString) -> Self {
+        Cow::Owned(s)
+    }
+}
+
+impl<'a> From<&'a OsString> for Cow<'a, OsStr> {
+    fn from(s: &'a OsString) -> Self {
+        Cow::Borrowed(s.as_os_str())
+    }
+}

@@ -39,6 +39,7 @@ use core::str::Utf8Error;
 
 use crate::alloc::Alloc;
 use crate::boxed::Box;
+use crate::cow::{Cow, FallibleToOwned};
 use crate::raw_vec::ReserveError;
 use crate::vec::Vec;
 
@@ -955,5 +956,40 @@ impl Box<CStr> {
     #[must_use]
     pub fn into_c_string(this: Self) -> CString {
         CString::from_boxed_c_str(this)
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Fallible `ToOwned` support
+////////////////////////////////////////////////////////////////////////////////
+
+/// Fallible counterpart of `impl ToOwned for CStr` from the standard library.
+impl FallibleToOwned for CStr {
+    type Owned = CString;
+
+    fn to_owned_in(&self, alloc: Alloc) -> Result<CString, ReserveError> {
+        CStr::to_owned_in(self, alloc)
+    }
+
+    fn clone_into_in(&self, target: &mut CString, alloc: Alloc) -> Result<(), ReserveError> {
+        CStr::clone_into_in(self, target, alloc)
+    }
+}
+
+impl<'a> From<&'a CStr> for Cow<'a, CStr> {
+    fn from(s: &'a CStr) -> Self {
+        Cow::Borrowed(s)
+    }
+}
+
+impl From<CString> for Cow<'_, CStr> {
+    fn from(s: CString) -> Self {
+        Cow::Owned(s)
+    }
+}
+
+impl<'a> From<&'a CString> for Cow<'a, CStr> {
+    fn from(s: &'a CString) -> Self {
+        Cow::Borrowed(s.as_c_str())
     }
 }

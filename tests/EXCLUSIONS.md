@@ -9,12 +9,12 @@
 | Test | Reason |
 |---|---|
 | `test_box_zero_allocator` | Exercises the unstable `allocator_api` with a custom-allocator `Box`; this crate's `Box` takes the size-only `Alloc` by value, so the test cannot be expressed. |
-| `test_cow_from` | Depends on `Cow<[T]>` conversions from/to `Vec`; `Cow` has not been ported yet. |
-| `test_from_cow` | Same as above. |
+| `test_cow_from` | Ported in `tests/cow.rs::test_cow_from_slice`; `Cow` conversions are now covered by the generic `Cow` port. |
+| `test_from_cow` | Ported in `tests/cow.rs::test_from_cow_slice_into_vec`. |
 
 `test_into_boxed_slice` is now enabled: the `Box` port added
-`Vec::into_boxed_slice`. The remaining tests will be re-enabled when `Cow` is
-ported.
+`Vec::into_boxed_slice`. The `Cow`-related tests above are re-enabled in
+`tests/cow.rs` with fallible conversions.
 
 ## Not portable to the fallible, stable API
 

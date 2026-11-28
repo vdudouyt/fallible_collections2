@@ -56,9 +56,9 @@ fn test_from_str() {
 
 #[test]
 fn test_from_cow_str() {
-    let borrowed = Cow::Borrowed("string");
+    let borrowed: Cow<'_, str> = Cow::Borrowed("string");
     assert_eq!(borrowed.into_owned_in(A).unwrap(), "string");
-    let owned = Cow::Owned(s("string"));
+    let owned: Cow<'_, str> = Cow::Owned(s("string"));
     assert_eq!(owned.into_owned_in(A).unwrap(), "string");
 }
 

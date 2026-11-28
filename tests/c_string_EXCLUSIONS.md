@@ -28,7 +28,7 @@ Sources ported:
 
 | Test | Adaptation |
 |---|---|
-| `c_str.rs::to_str` | The `to_string_lossy` half is dropped: it returns `Cow<'_, str>` and needs `String`, neither of which this crate ports. The `to_str` assertions are unchanged. |
+| `c_str.rs::to_str` | The `to_string_lossy` half is dropped: it returns `Cow<'_, str>` and needs an allocating conversion; `CStr::to_str` validation and the ported `Cow<'_, CStr>` APIs are unchanged. |
 | `c_str2.rs::simple`, `c_string_from_empty_string` | `CString::new` → `CString::new_in(..., alloc)`. |
 | `c_str2.rs::build_with_zero1`, `build_with_zero2` | `CString::new` → `CString::new_in`. |
 | `c_str2.rs::to_owned` | `CStr::to_owned` → `CStr::to_owned_in(alloc)`. |
@@ -64,10 +64,11 @@ Note: `CString::new_in` returns `NewError`, not `NulError`, because std's
 `NulError` cannot represent an allocation failure. `NulError` itself is ported
 as a struct with `nul_position` and `into_vec`.
 
-## Not ported because the required types are absent
+## Not ported because they need infallible allocating trait impls
 
-`String`, `Cow`, and `str::FromStr`-to-owned infrastructure are not part of
-this crate, so the following APIs are omitted:
+`String` and `Cow` now exist, but the standard `FromStr`/`ToOwned`/`From<Cow>`
+traits cannot propagate `ReserveError`, so the following APIs are omitted
+(their fallible `*_in` counterparts are used instead):
 
 * `CString::into_string`, `IntoStringError`
 * `CStr::to_string_lossy`
@@ -75,10 +76,12 @@ this crate, so the following APIs are omitted:
 * `impl TryFrom<CString> for String`
 * `impl From<Cow<'_, CStr>> for CString`, `impl From<CString> for Cow<'_, CStr>`,
   `impl From<&'_ CStr> for Cow<'_, CStr>`, `impl From<&'_ CString> for Cow<'_, CStr>`
+  (`Cow::into_owned_in`, `Cow::from(&CStr)`, and `Cow::from(CString)` cover the
+  behaviour with explicit fallibility)
 * `impl From<CString> for Arc<CStr>`, `impl From<&CStr> for Arc<CStr>`,
   `impl From<CString> for Rc<CStr>`, `impl From<&CStr> for Rc<CStr>`,
   `impl Default for Rc<CStr>`
-* The `PartialEq<Cow<'_, CStr>>` family
+* The `PartialEq<Cow<'_, CStr>>` family (compare through `Deref`)
 * `impl fmt::Display for CString` (std only provides it indirectly through
   `Deref`/lossy conversion)
 * `core::error::Error::source` for `IntoStringError` (type not ported)

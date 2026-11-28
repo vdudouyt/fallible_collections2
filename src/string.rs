@@ -18,8 +18,10 @@
 //!   `Extend`, `ToString::to_string`, `FromStr`, `Index`) are replaced by
 //!   inherent `*_in`/`clone_in` methods that take an [`Alloc`].
 //! * `std::borrow::Cow` lives in `alloc`, which this crate does not use, so
-//!   [`from_utf8_lossy`](String::from_utf8_lossy) returns the local [`Cow`].
+//!   [`from_utf8_lossy`](String::from_utf8_lossy) returns this crate's generic
+//!   [`Cow<'_, str>`](crate::Cow).
 
+use core::borrow::Borrow;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::iter::FusedIterator;
@@ -30,6 +32,7 @@ use core::str::Chars;
 
 use crate::alloc::Alloc;
 use crate::boxed::Box;
+use crate::cow::{Cow, FallibleToOwned};
 use crate::raw_vec::ReserveError;
 use crate::vec::{self, Vec};
 
@@ -197,7 +200,7 @@ impl String {
 
     /// Converts a slice of bytes to a string, replacing invalid UTF-8 with
     /// U+FFFD.
-    pub fn from_utf8_lossy<'a>(v: &'a [u8], alloc: Alloc) -> Result<Cow<'a>, ReserveError> {
+    pub fn from_utf8_lossy<'a>(v: &'a [u8], alloc: Alloc) -> Result<Cow<'a, str>, ReserveError> {
         if let Ok(s) = str::from_utf8(v) {
             return Ok(Cow::Borrowed(s));
         }
@@ -1006,61 +1009,44 @@ impl Pattern for &String {
     }
 }
 
-/// A clone-on-write string.
-///
-/// `std::borrow::Cow` requires the `alloc` crate; this local equivalent keeps
-/// the same shape for [`String::from_utf8_lossy`].
-#[derive(Debug, PartialEq, Eq)]
-pub enum Cow<'a> {
-    /// Borrowed data.
-    Borrowed(&'a str),
-    /// Owned data.
-    Owned(String),
-}
+/// Fallible counterpart of `impl ToOwned for str` from the standard library.
+impl FallibleToOwned for str {
+    type Owned = String;
 
-impl<'a> Cow<'a> {
-    /// Returns the borrowed string.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        match self {
-            Cow::Borrowed(s) => s,
-            Cow::Owned(s) => s.as_str(),
-        }
+    fn to_owned_in(&self, alloc: Alloc) -> Result<String, ReserveError> {
+        String::from_str_in(self, alloc)
     }
 
-    /// Converts this `Cow` into an owned `String`, allocating with `alloc` if
-    /// it is borrowed.
-    pub fn into_owned_in(self, alloc: Alloc) -> Result<String, ReserveError> {
-        match self {
-            Cow::Borrowed(s) => String::from_str_in(s, alloc),
-            Cow::Owned(s) => Ok(s),
-        }
+    fn clone_into_in(&self, target: &mut String, _alloc: Alloc) -> Result<(), ReserveError> {
+        // Reserve before clearing so a failure leaves `target` unchanged.
+        target.reserve(self.len())?;
+        target.clear();
+        target.push_str(self)
     }
 }
 
-impl Deref for Cow<'_> {
-    type Target = str;
-
-    fn deref(&self) -> &str {
+impl Borrow<str> for String {
+    #[inline]
+    fn borrow(&self) -> &str {
         self.as_str()
     }
 }
 
-impl fmt::Display for Cow<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self.as_str(), f)
-    }
-}
-
-impl<'a> From<&'a str> for Cow<'a> {
+impl<'a> From<&'a str> for Cow<'a, str> {
     fn from(s: &'a str) -> Self {
         Cow::Borrowed(s)
     }
 }
 
-impl From<String> for Cow<'_> {
+impl From<String> for Cow<'_, str> {
     fn from(s: String) -> Self {
         Cow::Owned(s)
+    }
+}
+
+impl<'a> From<&'a String> for Cow<'a, str> {
+    fn from(s: &'a String) -> Self {
+        Cow::Borrowed(s.as_str())
     }
 }
 

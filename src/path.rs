@@ -25,6 +25,7 @@ use core::ops::{self, Deref, DerefMut};
 
 use crate::alloc::Alloc;
 use crate::boxed::Box;
+use crate::cow::{Cow, FallibleToOwned};
 use crate::ffi::{self, OsStr, OsString};
 use crate::raw_vec::ReserveError;
 
@@ -1660,5 +1661,41 @@ impl ops::Index<ops::RangeFull> for PathBuf {
 impl ops::IndexMut<ops::RangeFull> for PathBuf {
     fn index_mut(&mut self, _index: ops::RangeFull) -> &mut Path {
         self
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// Fallible `ToOwned` support
+//////////////////////////////////////////////////////////////////////////////
+
+/// Fallible counterpart of `impl ToOwned for Path` from the standard library.
+impl FallibleToOwned for Path {
+    type Owned = PathBuf;
+
+    fn to_owned_in(&self, alloc: Alloc) -> Result<PathBuf, ReserveError> {
+        self.to_path_buf_in(alloc)
+    }
+
+    fn clone_into_in(&self, target: &mut PathBuf, _alloc: Alloc) -> Result<(), ReserveError> {
+        // `clone_into` reuses the target's own allocator and spare capacity.
+        target.inner.clone_from_in(self.as_os_str())
+    }
+}
+
+impl<'a> From<&'a Path> for Cow<'a, Path> {
+    fn from(s: &'a Path) -> Self {
+        Cow::Borrowed(s)
+    }
+}
+
+impl From<PathBuf> for Cow<'_, Path> {
+    fn from(s: PathBuf) -> Self {
+        Cow::Owned(s)
+    }
+}
+
+impl<'a> From<&'a PathBuf> for Cow<'a, Path> {
+    fn from(s: &'a PathBuf) -> Self {
+        Cow::Borrowed(s.as_path())
     }
 }

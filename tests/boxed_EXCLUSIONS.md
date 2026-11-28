@@ -48,7 +48,7 @@ replaced by inherent fallible methods:
 | `Clone for Box<T>` / `Box<[T]>` / `Box<str>` | `Box::clone_in`, `Box::clone_from_in` |
 | `Default for Box<T>` | `Box::default_in` |
 | `Default for Box<[T]>` / `Box<str>` / `Pin<Box<T>>` | Ported normally: these do not allocate (a dangling empty slice/string is used), so the std trait impls are available unchanged. |
-| `From<E: Error> for Box<dyn Error>` (and `String`/`&str`/`Cow` variants) | Not ported; they allocate, and the relevant source types (`String`, `Cow`) are not ported. |
+| `From<E: Error> for Box<dyn Error>` (and `String`/`&str`/`Cow` variants) | Not ported; they allocate, and `Box<dyn Error>` itself is not implemented. |
 
 Other unstable APIs that are intentionally omitted: `try_map` (requires
 `Try`/`Residual`), `Box::into_unique` (`Unique`), `DerefPure`,

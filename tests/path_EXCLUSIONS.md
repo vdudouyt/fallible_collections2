@@ -19,7 +19,7 @@ backend (`Vec<u8>` / `[u8]`).
 
 | Test | Reason |
 |---|---|
-| `into` | Uses `Cow<'_, Path>` conversions. `Cow` needs `ToOwned`, whose infallible `to_owned` cannot propagate allocation failure; this crate does not implement `ToOwned`/`Clone` for allocating types. |
+| `into` | Uses `From<Cow<'_, Path>>` conversions. `Cow` and `FallibleToOwned` are now ported, but the allocating `From` trait cannot propagate allocation failure; use `Cow::into_owned_in` and the fallible `PathBuf` constructors instead. |
 | `test_pathbuf_leak` | The test frees the leaked buffer with `std::string::String::from_raw_parts`, which assumes the Rust global allocator. This crate's buffer was allocated by the explicit `Alloc`; freeing it through the global allocator is not a sound contract and Miri would flag/reject it. `PathBuf::leak` itself is still provided and exercised indirectly by the code path; a safe reclaim API is a TODO. |
 | `test_decompositions_windows` | Windows path syntax/prefixes. The port uses std's Unix `bytes` backend and never produces `Prefix` components. |
 | `test_decompositions_cygwin` | Cygwin-specific path syntax; not a supported target for this backend. |
@@ -33,7 +33,7 @@ backend (`Vec<u8>` / `[u8]`).
 | `test_extension_path_sep` | std asserts a panic. This port is panic-free: `set_extension` returns `PathError::InvalidExtension`, and the adapted test asserts the error and that the path is unchanged. |
 | `test_extension_path_sep_alternate` (Windows) | Windows separator is rejected by the same rule; the Unix version (backslash is a normal character) is ported. |
 | `clone_to_uninit` | Uses the unstable `CloneToUninit` trait. Not available on stable and not part of the port. |
-| `test_eq_receivers` (`Cow` receiver variants) | `Cow<'_, Path>` is not ported (see `into`). The borrow/owned receiver comparisons are ported. |
+| `test_eq_receivers` (`Cow` receiver variants) | `Cow<'_, Path>` now exists, but the cross-type `PartialEq` implementations are not ported (they cannot be expressed without the `Cow` conversion traits). The borrow/owned receiver comparisons are ported. |
 | `normalize_lexically` (Windows cases) | Windows prefix/root cases. The Unix cases are ported through `normalize_lexically_in`. |
 | `compare_path_like_to_str_like` (`String` cases) | The crate is `no_std` and has no `String` type. The `str`/`Path`/`PathBuf` comparisons are ported. |
 | `test_trim_trailing_sep` (Windows/Cygwin cases) | Windows separator/drive cases; Unix cases are ported. |
