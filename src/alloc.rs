@@ -84,6 +84,20 @@ impl Alloc {
         }
     }
 
+    pub fn malloc_fn(&self) -> MallocFn { self.malloc }
+    pub fn realloc_fn(&self) -> ReallocFn { self.realloc }
+    pub fn free_fn(&self) -> FreeFn { self.free }
+
+    /// Deallocate a pointer produced by [`Allocator::allocate`](allocator_api2::alloc::Allocator::allocate)
+    /// using its original layout. Needed when ownership metadata travels with
+    /// the allocation rather than in a container.
+    ///
+    /// # Safety
+    /// `ptr` and `layout` must match a previous allocation from this `Alloc`.
+    pub unsafe fn dealloc_layout(&self, ptr: NonNull<u8>, layout: Layout) {
+        unsafe { <Self as Allocator>::deallocate(self, ptr, layout) }
+    }
+
     /// Returns `true` when both handles use the same allocation callbacks.
     ///
     /// Containers use this before transferring ownership of allocations

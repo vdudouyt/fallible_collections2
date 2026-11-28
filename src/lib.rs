@@ -15,7 +15,9 @@ pub mod boxed;
 mod btree;
 pub mod c_string;
 pub mod cow;
+pub mod env;
 pub mod ffi;
+pub mod fs;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
@@ -24,6 +26,7 @@ pub mod path;
 mod raw_vec;
 mod rc;
 mod string;
+pub mod thread;
 mod vec;
 pub mod vec_deque;
 
