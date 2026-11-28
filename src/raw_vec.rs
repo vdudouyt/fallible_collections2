@@ -474,7 +474,8 @@ impl<T> RawVec<T> {
             if base.is_null() {
                 return Err(ReserveError::AllocationFailed);
             }
-            let base_addr = base as usize;
+            let base_ptr = base.cast::<u8>();
+            let base_addr = base_ptr as usize;
             let start = match base_addr
                 .checked_add(HEADER)
                 .and_then(|n| n.checked_add(align_of::<T>() - 1))
@@ -486,7 +487,12 @@ impl<T> RawVec<T> {
                 }
             };
             let data_addr = start & !(align_of::<T>() - 1);
-            let data = data_addr as *mut T;
+            // Align by pointer arithmetic so the resulting pointer keeps the
+            // provenance of `base`.
+            let padding = data_addr - base_addr;
+            // SAFETY: `padding` is within the `align + HEADER` slack that was
+            // included in `total`.
+            let data = unsafe { base_ptr.add(padding) }.cast::<T>();
 
             // SAFETY: `data - HEADER >= base`, and the write is unaligned-safe.
             unsafe {

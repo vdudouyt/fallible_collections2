@@ -150,25 +150,34 @@ unsafe fn allocate_raw(
     // SAFETY: `total` is non-zero.
     let base = unsafe { alloc.alloc(total) }.cast::<u8>();
     let base = NonNull::new(base).ok_or(ReserveError::AllocationFailed)?;
+    let base_addr = base.as_ptr() as usize;
 
-    let Some(start) = align_up(base.as_ptr() as usize + HEADER, layout.align()) else {
+    let Some(start_addr) = base_addr
+        .checked_add(HEADER)
+        .and_then(|n| align_up(n, layout.align()))
+    else {
         // SAFETY: `base` is a live allocation from `alloc`.
         unsafe { alloc.dealloc(base.as_ptr().cast()) };
         return Err(ReserveError::CapacityOverflow);
     };
+    let padding = start_addr - base_addr;
+    // Align by pointer arithmetic so the resulting pointer keeps the
+    // provenance of `base`.
+    // SAFETY: `padding <= align - 1 + HEADER`, which fits in `total`.
+    let start = unsafe { base.as_ptr().add(padding) };
 
     // SAFETY: `start - HEADER >= base` and the slot is inside the allocation.
     // Use an unaligned write because the header slot is not necessarily
     // pointer-aligned for every payload alignment.
     unsafe {
-        (start as *mut u8)
+        start
             .sub(HEADER)
             .cast::<*mut u8>()
             .write_unaligned(base.as_ptr());
     }
 
     // SAFETY: `start` is non-null and aligned.
-    Ok(unsafe { NonNull::new_unchecked(start as *mut u8) })
+    Ok(unsafe { NonNull::new_unchecked(start) })
 }
 
 /// Allocates an `ArcInner` header plus a payload with `value_layout`.
