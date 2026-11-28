@@ -25,7 +25,8 @@ pub use alloc::Alloc;
 pub use arc::{Arc, Weak as ArcWeak};
 pub use boxed::{Box, BoxedArrayIntoIter};
 pub use btree::{
-    BTreeMap, Entry, InsertError, OccupiedEntry, OccupiedError, UnorderedKeyError, VacantEntry,
+    BTreeMap, BTreeSet, Entry, InsertError, OccupiedEntry, OccupiedError, UnorderedKeyError,
+    VacantEntry,
 };
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
@@ -50,3 +51,12 @@ pub mod btree_map {
 /// Convenience alias for results produced by this crate's fallible
 /// collections.
 pub type Result<T, E = ReserveError> = core::result::Result<T, E>;
+
+/// Fallible B-tree set (module form, mirroring `std::collections::btree_set`).
+pub mod btree_set {
+    pub use crate::btree::set::{
+        BTreeSet, Cursor, CursorMut, CursorMutKey, Difference, Entry, ExtractIf, GetOrInsertError,
+        InsertError, Intersection, IntoIter, Iter, OccupiedEntry, Range, RangeError,
+        SymmetricDifference, Union, UnorderedKeyError, VacantEntry,
+    };
+}

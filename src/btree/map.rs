@@ -16,6 +16,7 @@ use super::node::ForceResult::*;
 use super::node::{self, Handle, NodeRef, Root, marker};
 use super::search::SearchBound;
 use super::search::SearchResult::*;
+use super::set_val::SetValZST;
 use crate::alloc::Alloc;
 use crate::raw_vec::ReserveError;
 
@@ -264,6 +265,58 @@ impl<K: Clone, V: Clone> BTreeMap<K, V> {
             Ok(BTreeMap::new_in(alloc))
         } else {
             clone_subtree(self.root.as_ref().unwrap().reborrow(), alloc) // unwrap succeeds because not empty
+        }
+    }
+}
+
+// Internal functionality for `BTreeSet`.
+impl<K: Ord> BTreeMap<K, SetValZST> {
+    /// Adds `key` to the map, replacing the existing equal key if any, and
+    /// returns the replaced key. Used by `BTreeSet::replace`.
+    ///
+    /// The insertion is atomic with respect to allocation: the map is only
+    /// mutated after the node allocation has succeeded (an empty map allocates
+    /// its root only inside `VacantEntry::insert`).
+    pub(super) fn replace(&mut self, key: K) -> Result<Option<K>, ReserveError> {
+        let (map, dormant_map) = DormantMutRef::new(self);
+        let alloc = map.alloc;
+
+        // An empty map has no key to replace; inserting the key may allocate
+        // its root, and a failure leaves the map empty and unchanged.
+        if map.root.is_none() {
+            let entry = VacantEntry {
+                key,
+                handle: None,
+                dormant_map,
+                alloc,
+                _marker: PhantomData,
+            };
+            entry.insert(SetValZST)?;
+            return Ok(None);
+        }
+
+        let root_node = match map.root.as_mut() {
+            Some(root) => root.borrow_mut(),
+            // Logically unreachable: `root` was just checked to be `Some`.
+            // Returning without mutating keeps this path panic-free.
+            None => return Ok(None),
+        };
+        match root_node.search_tree::<K>(&key) {
+            Found(mut kv) => {
+                let (stored_key, _) = kv.kv_mut();
+                Ok(Some(mem::replace(stored_key, key)))
+            }
+            GoDown(handle) => {
+                let entry = VacantEntry {
+                    key,
+                    handle: Some(handle),
+                    dormant_map,
+                    alloc,
+                    _marker: PhantomData,
+                };
+                entry.insert(SetValZST)?;
+                Ok(None)
+            }
         }
     }
 }

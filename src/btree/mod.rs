@@ -46,10 +46,13 @@ mod dedup_sorted_iter;
 mod fix;
 mod map;
 mod mem;
+mod merge_iter;
 mod navigate;
 mod node;
 mod remove;
 mod search;
+pub(crate) mod set;
+mod set_val;
 mod split;
 
 pub use map::{
@@ -57,3 +60,4 @@ pub use map::{
     IntoValues, Iter, IterMut, Keys, OccupiedEntry, OccupiedError, Range, RangeMut,
     UnorderedKeyError, VacantEntry, Values, ValuesMut,
 };
+pub use set::BTreeSet;
