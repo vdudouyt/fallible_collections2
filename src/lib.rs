@@ -17,6 +17,7 @@ pub mod hash_map;
 pub mod hash_set;
 mod raw_vec;
 mod rc;
+mod string;
 mod vec;
 pub mod vec_deque;
 
@@ -30,6 +31,10 @@ pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
 pub use raw_vec::ReserveError;
 pub use rc::{Rc, Weak};
+pub use string::{
+    Cow, Drain as StringDrain, FromUtf8Error, FromUtf16Error, IndexError, IntoChars, ParseError,
+    Pattern, String, StringError, ToString,
+};
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
 pub use vec_deque::VecDeque;
 
