@@ -12,6 +12,7 @@ pub mod alloc;
 pub mod arc;
 pub mod boxed;
 mod btree;
+pub mod c_string;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
@@ -28,6 +29,10 @@ pub use boxed::{Box, BoxedArrayIntoIter};
 pub use btree::{
     BTreeMap, BTreeSet, Entry, InsertError, OccupiedEntry, OccupiedError, UnorderedKeyError,
     VacantEntry,
+};
+pub use c_string::{
+    CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, FromVecWithNulError, NewError,
+    NulError,
 };
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
