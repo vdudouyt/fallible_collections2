@@ -22,6 +22,7 @@ use crate::alloc::Alloc;
 use crate::boxed::Box;
 use crate::cow::{Cow, FallibleToOwned};
 use crate::raw_vec::ReserveError;
+use crate::string::String;
 use crate::vec::Vec;
 
 /// An owned, mutable, platform-native string.
@@ -109,6 +110,22 @@ impl OsString {
     /// Converts the `OsString` into its underlying byte vector.
     pub fn into_encoded_bytes(self) -> Vec<u8> {
         self.inner
+    }
+
+    /// Converts this OS string to a lossy UTF-8 [`Cow`].
+    pub fn to_string_lossy(&self, alloc: Alloc) -> Result<Cow<'_, str>, ReserveError> {
+        self.as_os_str().to_string_lossy(alloc)
+    }
+
+    /// Converts this OS string into a [`String`] if it is valid UTF-8;
+    /// otherwise returns the original `OsString`.
+    pub fn into_string(self) -> Result<String, OsString> {
+        match String::from_utf8(self.inner) {
+            Ok(s) => Ok(s),
+            Err(error) => Err(OsString {
+                inner: error.into_bytes(),
+            }),
+        }
     }
 
     /// Extends the string with `s`.
@@ -224,6 +241,11 @@ impl OsStr {
     /// Returns `&str` if the contents are valid UTF-8.
     pub fn to_str(&self) -> Option<&str> {
         str::from_utf8(&self.inner).ok()
+    }
+
+    /// Converts this OS string to a lossy UTF-8 [`Cow`].
+    pub fn to_string_lossy(&self, alloc: Alloc) -> Result<Cow<'_, str>, ReserveError> {
+        String::from_utf8_lossy(self.as_encoded_bytes(), alloc)
     }
 
     /// Copies the slice into an owned `OsString` allocated by `alloc`.

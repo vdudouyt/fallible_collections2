@@ -21,26 +21,27 @@ checked against the upstream tree.
 | `String` | `alloctests/tests/string.rs`, String-relevant cases from `alloctests/tests/str.rs` | 60 + 7 | 59/60 String tests plus 7 String-relevant `str` tests; 99 tests total including 18 allocation-failure tests. `test_vectors` is excluded because it tests `format!` on std `Vec`. |
 | `BTreeSet` | `btree/set/tests.rs`, `alloctests/tests/btree_set_hash.rs`, `eq_diff_len`, `autotraits` | 33 + 2 + 1 + 1 | All 33 upstream set tests enabled; 12 additional + 13 allocation-failure tests. No exclusions; range panic tests assert `RangeError`. |
 | `LinkedList` | `alloc/src/collections/linked_list/tests.rs`, `alloctests/tests/linked_list.rs`, `autotraits`, `eq_diff_len` | 41 + 1 + cross-cutting | 45 adapted std/regression tests + 12 additional + 15 allocation-failure tests. Only the `ExtractIf` autotrait assertion is excluded (std disables it too). |
-| `CString` / `CStr` | `alloctests/tests/c_str.rs`, `c_str2.rs`, `c_str_alloc_error.rs` | 22 | 21/22 enabled (`into_rc` excluded); 53 tests total including 10 allocation-failure tests. |
-| `PathBuf` / `Path` / `OsString` | `std/src/path/tests.rs`, `std/src/ffi/os_str/tests.rs` (Unix-relevant tests) | 39 + 30 | 29 path + 24 OS-string upstream tests adapted, plus 12/6 additional and allocation-failure coverage (41 + 30 total). Windows/Cygwin/WTF-8-specific tests are excluded and documented. |
+| `CString` / `CStr` | `alloctests/tests/c_str.rs`, `c_str2.rs`, `c_str_alloc_error.rs` | 22 | All 22 enabled, including an adapted `into_rc`; 58 tests total including allocation-failure tests. |
+| `PathBuf` / `Path` / `OsString` | `std/src/path/tests.rs`, `std/src/ffi/os_str/tests.rs` (Unix-relevant tests) | 39 + 30 | 29 path + 24 OS-string upstream tests adapted, plus additional and allocation-failure coverage (42 + 31 total). `to_string_lossy`/`into_string` are now ported. Windows/Cygwin/WTF-8-specific tests are excluded and documented. |
+| `Cow` | `alloc/src/borrow.rs`, `alloctests/tests/borrow.rs`, `cow_str.rs`, Cow cases in `str.rs`/`vec.rs` | 6 + 5 + 3 | 14 upstream tests adapted; 42 tests total including 9 allocation-failure tests. |
+| `BinaryHeap` | `alloc/src/collections/binary_heap/mod.rs`, `alloctests/tests/collections/binary_heap.rs`, `autotraits` | 34 + 1 | 33/34 std tests enabled; 35 total including autotraits, plus 14 allocation-failure tests. Only nightly in-place specialization excluded. |
 
 ## Cross-cutting tests
 
 | Source | Tests | Status |
 |---|---|---|
 | `alloctests/tests/collections/eq_diff_len.rs` | 7 | Relevant cases ported: `vec_evil_eq`, `hashmap_evil_eq`, `hashset_evil_eq`, `btreemap_evil_eq`, `btreeset_evil_eq`, `linkedlist_evil_eq`. |
-| `alloctests/tests/autotraits.rs` | 5 | Relevant cases ported for `BTreeMap`, `BTreeSet`, `LinkedList`, and `VecDeque`; `BinaryHeap` is not ported. |
+| `alloctests/tests/autotraits.rs` | 5 | All five cases ported: `BTreeMap`, `BTreeSet`, `LinkedList`, `VecDeque`, and `BinaryHeap`. |
 | `alloctests/tests/const_fns.rs` | 1 | Adapted for `Vec::new_in` and `BTreeMap::new_in` in const context. |
 
-Not ported yet: `BinaryHeap` and `ThinBox`. A general `Cow<'a, B>` is now
-ported in `src/cow.rs`, with tests in `tests/cow.rs`.
+Not ported yet: `ThinBox` (unstable).
 
 ## Totals
 
-- Top-level crate (`cargo test`): **1183 tests**, all passing.
+- Top-level crate (`cargo test`): **1239 tests**, all passing.
 - Vendored hashbrown (`cargo test --manifest-path vendor/hashbrown/Cargo.toml`):
   **113 tests + 275 doc-tests**, all passing.
-- Combined: **1254 test functions + 275 hashbrown doc-tests**.
+- Combined: **1352 test functions + 275 hashbrown doc-tests**.
 
 The Miri-only Arc test `arc_drop_dereferenceable_race` is present under
 `#[cfg(miri)]` and passes under `cargo +nightly miri test --test weak

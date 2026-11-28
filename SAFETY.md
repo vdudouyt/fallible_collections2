@@ -8,11 +8,11 @@ Loom, fuzzing, and a 32-bit target.
 
 | Configuration | Command | Result |
 |---|---|---|
-| Stable debug | `cargo test` | 1183 passed |
+| Stable debug | `cargo test` | 1239 passed |
 | Stable release | `cargo test --release` | all passed |
 | Vendored hashbrown | `cargo test --manifest-path vendor/hashbrown/Cargo.toml` | 113 tests + 275 doc-tests passed |
 | Miri, Stacked Borrows | `cargo +nightly miri test` | full suite passed, including `arc_drop_dereferenceable_race` |
-| Miri, strict provenance | `MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri test --test fallible --test weak --test arc --test rc --test boxed --test btree_map --test string --test btree_set --test linked_list --test c_string --test path --test os_string --test cow` | passed |
+| Miri, strict provenance | `MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri test --test fallible --test weak --test arc --test rc --test boxed --test btree_map --test string --test btree_set --test linked_list --test c_string --test path --test os_string --test cow --test binary_heap` | passed |
 | Miri, vendored hashbrown | `cargo +nightly miri test --manifest-path vendor/hashbrown/Cargo.toml --lib` and the Miri-compatible integration tests (`equivalent_trait`, `hasher_unwind`, `serde`) | 103 unit + 7 integration tests passed, 2 ignored |
 | AddressSanitizer | `ASAN_OPTIONS=allocator_may_return_null=1 RUSTFLAGS="-Zsanitizer=address" cargo +nightly test --tests` | all tests passed |
 | ThreadSanitizer | `RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std --test weak --test arc` | 53 passed |

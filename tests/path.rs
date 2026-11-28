@@ -1295,3 +1295,14 @@ fn os_string_allocation_failures() {
     s.push("hello").unwrap();
     assert_eq!(s.as_os_str(), OsStr::new("hello"));
 }
+
+#[test]
+fn path_to_string_lossy() {
+    let valid = pb("valid/π");
+    let cow = valid.to_string_lossy(Alloc::SYSTEM).unwrap();
+    assert_eq!(&*cow, "valid/π");
+
+    let invalid = Path::new(OsStr::from_bytes(b"bad/\xff"));
+    let cow = invalid.to_string_lossy(Alloc::SYSTEM).unwrap();
+    assert_eq!(&*cow, "bad/\u{fffd}");
+}

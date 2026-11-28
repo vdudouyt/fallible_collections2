@@ -453,3 +453,18 @@ fn os_string_clone_and_boxed_failure() {
         Some(ReserveError::AllocationFailed)
     );
 }
+
+#[test]
+fn os_string_to_string_lossy_and_into_string() {
+    let valid = os("hello");
+    let cow = valid.to_string_lossy(Alloc::SYSTEM).unwrap();
+    assert_eq!(&*cow, "hello");
+    assert_eq!(valid.into_string().unwrap(), "hello");
+
+    let invalid = os_from_bytes(b"h\xff");
+    let cow = invalid.to_string_lossy(Alloc::SYSTEM).unwrap();
+    assert_eq!(&*cow, "h\u{fffd}");
+    let invalid = os_from_bytes(b"h\xff");
+    let returned = invalid.into_string().unwrap_err();
+    assert_eq!(returned.as_encoded_bytes(), b"h\xff");
+}

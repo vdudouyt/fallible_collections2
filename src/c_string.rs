@@ -38,9 +38,12 @@ use core::slice;
 use core::str::Utf8Error;
 
 use crate::alloc::Alloc;
+use crate::arc::Arc;
 use crate::boxed::Box;
 use crate::cow::{Cow, FallibleToOwned};
 use crate::raw_vec::ReserveError;
+use crate::rc::Rc;
+use crate::string::String;
 use crate::vec::Vec;
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -237,6 +240,33 @@ impl CStr {
     #[inline]
     pub fn to_str(&self) -> Result<&str, Utf8Error> {
         core::str::from_utf8(self.to_bytes())
+    }
+
+    /// Converts this C string to a lossy UTF-8 [`Cow`].
+    ///
+    /// Valid UTF-8 is returned without allocating; invalid sequences are
+    /// replaced with U+FFFD using `alloc` if an owned string is needed.
+    pub fn to_string_lossy(&self, alloc: Alloc) -> Result<Cow<'_, str>, ReserveError> {
+        String::from_utf8_lossy(self.to_bytes(), alloc)
+    }
+
+    /// Copies this `CStr` into an `Rc<CStr>`, allocating with `alloc`.
+    pub fn to_rc_in(&self, alloc: Alloc) -> Result<Rc<CStr>, ReserveError> {
+        let bytes: Rc<[u8]> = Rc::from_slice_in(self.to_bytes_with_nul(), alloc)?;
+        // SAFETY: `CStr` is `#[repr(transparent)]` over `[c_char]`, which has
+        // the same size, alignment, and metadata as `[u8]`.
+        let ptr = Rc::into_raw(bytes) as *const CStr;
+        // SAFETY: `ptr` came from an `Rc` allocation made with `alloc`.
+        Ok(unsafe { Rc::from_raw_in(ptr, alloc) })
+    }
+
+    /// Copies this `CStr` into an `Arc<CStr>`, allocating with `alloc`.
+    pub fn to_arc_in(&self, alloc: Alloc) -> Result<Arc<CStr>, ReserveError> {
+        let bytes: Arc<[u8]> = Arc::from_slice_in(self.to_bytes_with_nul(), alloc)?;
+        // SAFETY: see `to_rc_in`.
+        let ptr = Arc::into_raw(bytes) as *const CStr;
+        // SAFETY: `ptr` came from an `Arc` allocation made with `alloc`.
+        Ok(unsafe { Arc::from_raw_in(ptr, alloc) })
     }
 
     /// Returns `self`. Mirrors the (unstable) std method.
@@ -519,6 +549,45 @@ impl fmt::Display for FromVecWithNulError {
 
 impl core::error::Error for FromVecWithNulError {}
 
+/// Error returned by [`CString::into_string`].
+#[derive(Debug)]
+pub struct IntoStringError {
+    cstring: CString,
+    error: Utf8Error,
+}
+
+impl IntoStringError {
+    /// Returns the original `CString`, unchanged.
+    #[must_use]
+    pub fn into_cstring(self) -> CString {
+        self.cstring
+    }
+
+    /// Returns the UTF-8 validation error.
+    #[must_use]
+    pub fn utf8_error(&self) -> Utf8Error {
+        self.error
+    }
+
+    /// Returns the original bytes, including the trailing nul.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<u8> {
+        self.cstring.into_bytes_with_nul()
+    }
+}
+
+impl fmt::Display for IntoStringError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl core::error::Error for IntoStringError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // CString
 ////////////////////////////////////////////////////////////////////////////////
@@ -741,6 +810,59 @@ impl CString {
     #[must_use = "`self` will be dropped if the result is not used"]
     pub fn into_bytes_with_nul(self) -> Vec<u8> {
         self.into_inner().into_vec()
+    }
+
+    /// Converts this C string to a lossy UTF-8 [`Cow`].
+    pub fn to_string_lossy(&self, alloc: Alloc) -> Result<Cow<'_, str>, ReserveError> {
+        self.as_c_str().to_string_lossy(alloc)
+    }
+
+    /// Converts this `CString` into an `Rc<CStr>`, allocating with `alloc`.
+    ///
+    /// This is the fallible counterpart of std's `CString::into_rc`.
+    pub fn into_rc_in(self, alloc: Alloc) -> Result<Rc<CStr>, ReserveError> {
+        let bytes: Rc<[u8]> = Rc::from_slice_in(self.as_bytes_with_nul(), alloc)?;
+        drop(self);
+        // SAFETY: `CStr` is `#[repr(transparent)]` over `[c_char]`, and
+        // `c_char` has the same size/alignment as `u8`; the pointed-to region
+        // has `len` bytes. The fat-pointer metadata is the byte length in both
+        // cases.
+        let ptr = Rc::into_raw(bytes) as *const CStr;
+        // SAFETY: `ptr` came from an `Rc` allocation made with `alloc`.
+        Ok(unsafe { Rc::from_raw_in(ptr, alloc) })
+    }
+
+    /// Converts this `CString` into an `Arc<CStr>`, allocating with `alloc`.
+    pub fn into_arc_in(self, alloc: Alloc) -> Result<Arc<CStr>, ReserveError> {
+        let bytes: Arc<[u8]> = Arc::from_slice_in(self.as_bytes_with_nul(), alloc)?;
+        drop(self);
+        // SAFETY: see `into_rc_in`.
+        let ptr = Arc::into_raw(bytes) as *const CStr;
+        // SAFETY: `ptr` came from an `Arc` allocation made with `alloc`.
+        Ok(unsafe { Arc::from_raw_in(ptr, alloc) })
+    }
+
+    /// Consumes the `CString` and converts it into a [`String`] without
+    /// allocating or revalidating the bytes twice.
+    ///
+    /// If the contents are not valid UTF-8, the original `CString` is returned
+    /// in the error.
+    pub fn into_string(self) -> Result<String, IntoStringError> {
+        let mut bytes = self.into_bytes_with_nul();
+        let payload_len = bytes.len() - 1;
+        match core::str::from_utf8(&bytes[..payload_len]) {
+            Ok(_) => {
+                let _nul = bytes.pop();
+                // SAFETY: the prefix was just validated as UTF-8, and the
+                // trailing nul byte was removed.
+                Ok(unsafe { String::from_utf8_unchecked(bytes) })
+            }
+            Err(error) => Err(IntoStringError {
+                // SAFETY: the buffer still ends in its original nul byte.
+                cstring: unsafe { CString::from_vec_with_nul_unchecked(bytes) },
+                error,
+            }),
+        }
     }
 
     /// Returns the contents as a byte slice without the trailing nul.

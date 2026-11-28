@@ -1177,6 +1177,11 @@ impl Path {
         self.inner.to_str()
     }
 
+    /// Converts this path to a lossy UTF-8 [`Cow`].
+    pub fn to_string_lossy(&self, alloc: Alloc) -> Result<Cow<'_, str>, ReserveError> {
+        self.inner.to_string_lossy(alloc)
+    }
+
     /// Converts this path into an owned `PathBuf` allocated by `alloc`.
     pub fn to_path_buf_in(&self, alloc: Alloc) -> Result<PathBuf, ReserveError> {
         PathBuf::from_os_str_in(self.as_os_str(), alloc)

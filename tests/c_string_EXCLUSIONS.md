@@ -6,10 +6,10 @@
 * `library/alloctests/tests/c_str2.rs` (20 tests)
 * `library/alloctests/tests/c_str_alloc_error.rs` (1 test)
 
-**Ported/adapted std tests: 21 of 22.** One std test (`into_rc`) is replaced
-by a documented exclusion. The file additionally contains 32 tests for the
-fallible constructors, raw conversion, allocation failure, panic-free
-replacement APIs, formatting, and large inputs.
+**Ported/adapted std tests: 22 of 22.** `into_rc` is adapted to the fallible
+`to_rc_in`/`to_arc_in`/`into_rc_in`/`into_arc_in` APIs. The file additionally
+contains tests for the fallible constructors, raw conversion, allocation
+failure, panic-free replacement APIs, formatting, and large inputs.
 
 Sources ported:
 
@@ -22,13 +22,13 @@ Sources ported:
 
 | Test | Reason |
 |---|---|
-| `c_str2.rs::into_rc` | Converts `CString`/`&CStr` into `Rc<CStr>`/`Arc<CStr>` via `From`. Those conversions allocate a fresh `RcBox`/`ArcInner`, so they cannot be infallible; implementing them would require global allocation or new fallible trait impls outside this port's scope. The equivalent direct conversions between `CString`, `CStr`, and `Box<CStr>` are covered. |
+| `c_str2.rs::into_rc` | Adapted to `CStr::to_rc_in` / `to_arc_in` and `CString::into_rc_in` / `into_arc_in`; the std `From`/`Rc::from` forms are infallible and therefore not implemented. |
 
 ## Adapted std tests
 
 | Test | Adaptation |
 |---|---|
-| `c_str.rs::to_str` | The `to_string_lossy` half is dropped: it returns `Cow<'_, str>` and needs an allocating conversion; `CStr::to_str` validation and the ported `Cow<'_, CStr>` APIs are unchanged. |
+| `c_str.rs::to_str` | `CStr::to_string_lossy` is now ported and covered; the `to_str` assertions are unchanged. |
 | `c_str2.rs::simple`, `c_string_from_empty_string` | `CString::new` → `CString::new_in(..., alloc)`. |
 | `c_str2.rs::build_with_zero1`, `build_with_zero2` | `CString::new` → `CString::new_in`. |
 | `c_str2.rs::to_owned` | `CStr::to_owned` → `CStr::to_owned_in(alloc)`. |
@@ -70,17 +70,14 @@ as a struct with `nul_position` and `into_vec`.
 traits cannot propagate `ReserveError`, so the following APIs are omitted
 (their fallible `*_in` counterparts are used instead):
 
-* `CString::into_string`, `IntoStringError`
-* `CStr::to_string_lossy`
 * `impl FromStr for CString`
-* `impl TryFrom<CString> for String`
+* `impl TryFrom<CString> for String` (`CString::into_string` is provided)
 * `impl From<Cow<'_, CStr>> for CString`, `impl From<CString> for Cow<'_, CStr>`,
   `impl From<&'_ CStr> for Cow<'_, CStr>`, `impl From<&'_ CString> for Cow<'_, CStr>`
   (`Cow::into_owned_in`, `Cow::from(&CStr)`, and `Cow::from(CString)` cover the
   behaviour with explicit fallibility)
-* `impl From<CString> for Arc<CStr>`, `impl From<&CStr> for Arc<CStr>`,
-  `impl From<CString> for Rc<CStr>`, `impl From<&CStr> for Rc<CStr>`,
-  `impl Default for Rc<CStr>`
+* The infallible `From`/`Default` forms of the `Rc<CStr>`/`Arc<CStr>`
+  conversions; use `to_rc_in`, `to_arc_in`, `into_rc_in`, and `into_arc_in`.
 * The `PartialEq<Cow<'_, CStr>>` family (compare through `Deref`)
 * `impl fmt::Display for CString` (std only provides it indirectly through
   `Deref`/lossy conversion)

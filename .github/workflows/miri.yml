@@ -94,6 +94,8 @@ jobs:
           --test c_string
           --test path
           --test os_string
+          --test cow
+          --test binary_heap
 
   hashbrown:
     runs-on: ubuntu-latest

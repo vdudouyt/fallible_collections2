@@ -432,6 +432,34 @@ mod alloc_failure {
         let ok = CString::new_in("yes", MOCK).unwrap();
         assert_eq!(ok.as_bytes(), b"yes");
     }
+
+    #[test]
+    fn conversion_allocation_failures_are_reported() {
+        let _guard = reset();
+
+        let invalid = CString::new_in(&[b'h', 0xff][..], MOCK).unwrap();
+        FAIL.store(true, Ordering::SeqCst);
+        assert_eq!(
+            invalid.to_string_lossy(MOCK).err(),
+            Some(ReserveError::AllocationFailed)
+        );
+
+        FAIL.store(false, Ordering::SeqCst);
+        let to_rc = CString::new_in("rc", MOCK).unwrap();
+        FAIL.store(true, Ordering::SeqCst);
+        assert_eq!(
+            to_rc.into_rc_in(MOCK).err(),
+            Some(ReserveError::AllocationFailed)
+        );
+
+        FAIL.store(false, Ordering::SeqCst);
+        let to_arc = CString::new_in("arc", MOCK).unwrap();
+        FAIL.store(true, Ordering::SeqCst);
+        assert_eq!(
+            to_arc.into_arc_in(MOCK).err(),
+            Some(ReserveError::AllocationFailed)
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -697,4 +725,57 @@ fn large_string_round_trip() {
     let c = CString::new_in(&data, ALLOC).unwrap();
     assert_eq!(c.as_bytes(), data.as_slice());
     assert_eq!(c.as_bytes_with_nul().last(), Some(&0));
+}
+
+#[test]
+fn into_string_valid_and_invalid() {
+    let s = cstring("hello");
+    assert_eq!(s.into_string().unwrap(), "hello");
+
+    let bad = CString::new_in(&[0xffu8, 0xfe][..], ALLOC).unwrap();
+    let error = bad.into_string().unwrap_err();
+    assert_eq!(error.utf8_error().valid_up_to(), 0);
+    assert_eq!(error.into_cstring().as_bytes(), &[0xff, 0xfe]);
+}
+
+#[test]
+fn to_string_lossy_valid_and_invalid() {
+    let valid = cstring("hello");
+    let cow = valid.to_string_lossy(ALLOC).unwrap();
+    assert_eq!(&*cow, "hello");
+
+    let invalid = CString::new_in(&[b'h', 0xff][..], ALLOC).unwrap();
+    let cow = invalid.to_string_lossy(ALLOC).unwrap();
+    assert_eq!(&*cow, "h\u{fffd}");
+}
+
+#[test]
+fn into_rc_and_arc_c_str() {
+    let rc: fallible_collections2::Rc<CStr> = cstring("rc").into_rc_in(ALLOC).unwrap();
+    assert_eq!(rc.to_bytes_with_nul(), b"rc\0");
+    assert_eq!(fallible_collections2::Rc::strong_count(&rc), 1);
+    drop(rc);
+
+    let arc: fallible_collections2::Arc<CStr> = cstring("arc").into_arc_in(ALLOC).unwrap();
+    assert_eq!(arc.to_bytes_with_nul(), b"arc\0");
+    assert_eq!(fallible_collections2::Arc::strong_count(&arc), 1);
+}
+
+#[test]
+fn into_rc_std_adapted() {
+    let orig: &[u8] = b"Hello, world!\0";
+    let cstr = CStr::from_bytes_with_nul(orig).unwrap();
+    let rc: fallible_collections2::Rc<CStr> = cstr.to_rc_in(ALLOC).unwrap();
+    let arc: fallible_collections2::Arc<CStr> = cstr.to_arc_in(ALLOC).unwrap();
+
+    assert_eq!(&*rc, cstr);
+    assert_eq!(&*arc, cstr);
+
+    let rc2: fallible_collections2::Rc<CStr> =
+        cstr.to_owned_in(ALLOC).unwrap().into_rc_in(ALLOC).unwrap();
+    let arc2: fallible_collections2::Arc<CStr> =
+        cstr.to_owned_in(ALLOC).unwrap().into_arc_in(ALLOC).unwrap();
+
+    assert_eq!(&*rc2, cstr);
+    assert_eq!(&*arc2, cstr);
 }

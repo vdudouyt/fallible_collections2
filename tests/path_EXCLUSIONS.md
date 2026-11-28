@@ -10,7 +10,7 @@
 **Adapted std tests: 29 path + 24 OS-string = 53.** The files additionally
 contain 12 path tests and 6 OS-string tests for the new fallible APIs, ASCII
 helpers, lossy display, and allocation failure. In total the two integration
-test binaries contain **41 + 30 = 71 tests**.
+test binaries contain **42 + 31 = 73 tests**.
 
 Source/target versions: Rust 1.99.0 (`b940084d7`), Unix `bytes` OS-string
 backend (`Vec<u8>` / `[u8]`).
@@ -69,8 +69,8 @@ infallibly. They are replaced by `*_in` / fallible equivalents:
 | `Extend` / `FromIterator` for `PathBuf` and `OsString` | `extend_in`, `from_iter_in` |
 | `fmt::Write for OsString` | `push_str` (returns `Result`) |
 | `OsStr::to_os_string` | `to_os_string_in` |
-| `OsStr::to_string_lossy`, `Path::to_string_lossy` | Not ported: lossy conversion must allocate a `String` on invalid data, and this crate has no fallible string type. `to_str()` and `as_encoded_bytes()` are available; `Display` implements lossy formatting without allocating. |
-| `OsString::into_string`, `PathBuf::into_string` | Require `String` (see above). |
+| `OsStr::to_string_lossy`, `Path::to_string_lossy` | Ported with the fallible `String`/`Cow` types: `to_string_lossy(alloc) -> Result<Cow<str>, ReserveError>`. |
+| `OsString::into_string` | Ported (`Result<String, OsString>`); `Path` itself has no `into_string`. |
 | `PathBuf::into_boxed_path`, `OsString::into_boxed_os_str` | Provided but fallible (`Result<Box<...>, ReserveError>`) because shrinking the buffer may reallocate. |
 | `Path::absolute`, `normalize_lexically` | `normalize_lexically_in` is provided; `absolute` needs `std::env`. |
 | `Rc`/`Arc`/`Cow` conversions and comparisons | Not ported (infallible trait impls). |
