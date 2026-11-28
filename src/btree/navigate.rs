@@ -1,6 +1,13 @@
 use core::borrow::Borrow;
 use core::ops::RangeBounds;
-use core::{hint, ptr};
+use core::ptr;
+
+// Panic policy: the remaining `unwrap`/`unwrap_unchecked` calls in this module
+// are inside private `unsafe fn`s whose documented safety contract requires the
+// caller to have checked that another KV exists in the direction of travel. The
+// safe iterators only call them after such a check, so they are unreachable
+// from safe code. The safe `_checked` methods above use non-panicking
+// fallbacks.
 
 use super::node::ForceResult::*;
 use super::node::{Handle, NodeRef, marker};
@@ -83,12 +90,18 @@ impl<BorrowType: marker::BorrowType, K, V> LeafRange<BorrowType, K, V> {
     {
         if self.is_empty() {
             None
-        } else {
-            super::mem::replace(self.front.as_mut().unwrap(), |front| {
-                let kv = front.next_kv().ok().unwrap();
-                let result = f(&kv);
-                (kv.next_leaf_edge(), Some(result))
+        } else if let Some(front) = self.front.as_mut() {
+            super::mem::replace(front, |front| match front.next_kv() {
+                Ok(kv) => {
+                    let result = f(&kv);
+                    (kv.next_leaf_edge(), Some(result))
+                }
+                // Logically unreachable for a non-empty range; restoring the
+                // last leaf edge keeps this path panic-free.
+                Err(root) => (root.last_leaf_edge(), None),
             })
+        } else {
+            None
         }
     }
 
@@ -99,12 +112,18 @@ impl<BorrowType: marker::BorrowType, K, V> LeafRange<BorrowType, K, V> {
     {
         if self.is_empty() {
             None
-        } else {
-            super::mem::replace(self.back.as_mut().unwrap(), |back| {
-                let kv = back.next_back_kv().ok().unwrap();
-                let result = f(&kv);
-                (kv.next_back_leaf_edge(), Some(result))
+        } else if let Some(back) = self.back.as_mut() {
+            super::mem::replace(back, |back| match back.next_back_kv() {
+                Ok(kv) => {
+                    let result = f(&kv);
+                    (kv.next_back_leaf_edge(), Some(result))
+                }
+                // Logically unreachable for a non-empty range; restoring the
+                // first leaf edge keeps this path panic-free.
+                Err(root) => (root.first_leaf_edge(), None),
             })
+        } else {
+            None
         }
     }
 }
@@ -247,8 +266,9 @@ impl<BorrowType: marker::BorrowType, K, V> LazyLeafRange<BorrowType, K, V> {
         match &mut self.front {
             None => None,
             Some(LazyLeafHandle::Edge(edge)) => Some(edge),
-            // SAFETY: the code above would have replaced it.
-            Some(LazyLeafHandle::Root(_)) => unsafe { hint::unreachable_unchecked() },
+            // Logically unreachable: the code above would have replaced it.
+            // Returning `None` keeps this path free of panics and UB.
+            Some(LazyLeafHandle::Root(_)) => None,
         }
     }
 
@@ -263,8 +283,9 @@ impl<BorrowType: marker::BorrowType, K, V> LazyLeafRange<BorrowType, K, V> {
         match &mut self.back {
             None => None,
             Some(LazyLeafHandle::Edge(edge)) => Some(edge),
-            // SAFETY: the code above would have replaced it.
-            Some(LazyLeafHandle::Root(_)) => unsafe { hint::unreachable_unchecked() },
+            // Logically unreachable: the code above would have replaced it.
+            // Returning `None` keeps this path free of panics and UB.
+            Some(LazyLeafHandle::Root(_)) => None,
         }
     }
 }
@@ -317,7 +338,10 @@ impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Lea
                             (upper_edge, upper_child_bound) =
                                 b.descend().find_upper_bound_edge(upper_child_bound);
                         }
-                        _ => unreachable!("BTreeMap has different depths"),
+                        // Logically unreachable: both edges descend through the
+                        // same number of levels. Returning an empty range keeps
+                        // this path panic-free.
+                        _ => return LeafRange::none(),
                     }
                 }
             }

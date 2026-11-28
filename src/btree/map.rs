@@ -6,7 +6,7 @@ use core::hash::{Hash, Hasher};
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem::{self, ManuallyDrop};
-use core::ops::{Bound, Index, RangeBounds};
+use core::ops::{Bound, RangeBounds};
 use core::ptr;
 
 use super::borrow::DormantMutRef;
@@ -28,6 +28,53 @@ pub use entry::{Entry, OccupiedEntry, OccupiedError, VacantEntry};
 /// Minimum number of elements in a node that is not a root.
 /// We might temporarily have fewer elements during methods.
 pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
+
+/// Error returned by [`BTreeMap::range`], [`BTreeMap::range_mut`], and
+/// [`BTreeSet::range`](crate::btree_set::BTreeSet::range) when the requested
+/// range is impossible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RangeError {
+    /// The range's start bound is greater than its end bound.
+    StartGreaterThanEnd,
+    /// Both bounds are `Excluded` and equal, which describes an empty range.
+    EmptyExcludedRange,
+}
+
+impl fmt::Display for RangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RangeError::StartGreaterThanEnd => f.write_str("range start is greater than range end"),
+            RangeError::EmptyExcludedRange => {
+                f.write_str("range start and end are equal and excluded")
+            }
+        }
+    }
+}
+
+impl Error for RangeError {}
+
+/// Validates a pair of range bounds, returning the same `RangeError` variants
+/// that the standard library would otherwise panic with.
+///
+/// The bounds must be captured exactly once by the caller: an adversarial
+/// `RangeBounds` implementation is allowed to return different bounds on each
+/// call, and re-querying it during the search could otherwise defeat this
+/// validation.
+pub(super) fn check_range_bounds<T: ?Sized + Ord>(
+    start: Bound<&T>,
+    end: Bound<&T>,
+) -> Result<(), RangeError> {
+    match (start, end) {
+        (Bound::Excluded(s), Bound::Excluded(e)) if s == e => Err(RangeError::EmptyExcludedRange),
+        (Bound::Included(s) | Bound::Excluded(s), Bound::Included(e) | Bound::Excluded(e))
+            if s > e =>
+        {
+            Err(RangeError::StartGreaterThanEnd)
+        }
+        _ => Ok(()),
+    }
+}
 
 /// In-place sort of key-value pairs by key.
 ///
@@ -205,10 +252,15 @@ impl<K: Clone, V: Clone> BTreeMap<K, V> {
                     };
 
                     {
-                        let root = out_tree.root.as_mut().unwrap(); // unwrap succeeds because we just wrapped
+                        // Logically unreachable: we just set `root` to `Some`.
+                        // The fallback keeps this path panic-free.
+                        let Some(root) = out_tree.root.as_mut() else {
+                            return Ok(out_tree);
+                        };
                         let mut out_node = match root.borrow_mut().force() {
                             Leaf(leaf) => leaf,
-                            Internal(_) => unreachable!(),
+                            // Logically unreachable: a fresh root is a leaf.
+                            Internal(_) => return Ok(out_tree),
                         };
 
                         let mut in_edge = leaf.first_edge();
@@ -227,7 +279,11 @@ impl<K: Clone, V: Clone> BTreeMap<K, V> {
                     let mut out_tree = clone_subtree(internal.first_edge().descend(), alloc)?;
 
                     {
-                        let out_root = out_tree.root.as_mut().unwrap();
+                        // Logically unreachable: `clone_subtree` always returns
+                        // a map with a root. The fallback keeps this panic-free.
+                        let Some(out_root) = out_tree.root.as_mut() else {
+                            return Ok(out_tree);
+                        };
                         let mut out_node = out_root.push_internal_level(alloc)?;
                         let mut in_edge = internal.first_edge();
                         while let Ok(kv) = in_edge.right_kv() {
@@ -263,8 +319,11 @@ impl<K: Clone, V: Clone> BTreeMap<K, V> {
 
         if self.is_empty() {
             Ok(BTreeMap::new_in(alloc))
+        } else if let Some(root) = self.root.as_ref() {
+            clone_subtree(root.reborrow(), alloc)
         } else {
-            clone_subtree(self.root.as_ref().unwrap().reborrow(), alloc) // unwrap succeeds because not empty
+            // Logically unreachable: a non-empty map has a root.
+            Ok(BTreeMap::new_in(alloc))
         }
     }
 }
@@ -334,6 +393,10 @@ impl<K: Ord, V> BTreeMap<K, V> {
         self.root.as_ref().map(node::Root::height)
     }
 
+    /// Test-only invariant checker used by the ported standard-library suite.
+    ///
+    /// This panics (by design) if the tree is inconsistent. It is not part of
+    /// the normal API and is only reachable from tests through `#[doc(hidden)]`.
     #[doc(hidden)]
     pub fn __check_invariants(&self) {
         if let Some(root) = &self.root {
@@ -996,7 +1059,11 @@ impl<K, V> BTreeMap<K, V> {
         }
 
         let mut other_iter = other.into_iter();
-        let (first_other_key, first_other_val) = other_iter.next().unwrap();
+        // Logically unreachable: `other` is non-empty. The fallback keeps this
+        // path panic-free if the tree were ever inconsistent.
+        let Some((first_other_key, first_other_val)) = other_iter.next() else {
+            return Ok(());
+        };
 
         // find the first gap that has the smallest key greater than or equal to
         // the first key from other
@@ -1018,15 +1085,15 @@ impl<K, V> BTreeMap<K, V> {
                         unsafe { self_cursor.insert_after_unchecked(k, v)? };
                     }
                 }
-                Ordering::Greater =>
+                Ordering::Greater | Ordering::Less =>
                 // SAFETY: we know our other_key's ordering is less than self_key,
-                // so inserting before will guarantee sorted order
+                // so inserting before will guarantee sorted order. The `Less`
+                // arm is only reachable with an inconsistent `Ord`
+                // implementation; inserting into the gap is still the
+                // best-effort panic-free fallback.
                 unsafe {
                     self_cursor.insert_before_unchecked(first_other_key, first_other_val)?;
                 },
-                Ordering::Less => {
-                    unreachable!("Cursor's peek_next should return None.");
-                }
             }
         } else {
             // SAFETY: reaching here means our cursor is at the end
@@ -1097,27 +1164,34 @@ impl<K, V> BTreeMap<K, V> {
     /// `range((Excluded(4), Included(10)))` will yield a left-exclusive, right-inclusive
     /// range from 4 to 10.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if range `start > end`.
-    /// Panics if range `start == end` and both bounds are `Excluded`.
+    /// Returns [`RangeError::StartGreaterThanEnd`] if the range's start bound is
+    /// greater than its end bound, and [`RangeError::EmptyExcludedRange`] if both
+    /// bounds are `Excluded` and equal. Unlike the standard library, this never
+    /// panics.
     ///
     /// # Examples
     ///
-    pub fn range<T: ?Sized, R>(&self, range: R) -> Range<'_, K, V>
+    pub fn range<T: ?Sized, R>(&self, range: R) -> Result<Range<'_, K, V>, RangeError>
     where
         T: Ord,
         K: Borrow<T> + Ord,
         R: RangeBounds<T>,
     {
+        // Capture the bounds exactly once so an adversarial `RangeBounds`
+        // implementation cannot change them between validation and use.
+        let start = range.start_bound();
+        let end = range.end_bound();
+        check_range_bounds(start, end)?;
         if let Some(root) = &self.root {
-            Range {
-                inner: root.reborrow().range_search(range),
-            }
+            Ok(Range {
+                inner: root.reborrow().range_search((start, end)),
+            })
         } else {
-            Range {
+            Ok(Range {
                 inner: LeafRange::none(),
-            }
+            })
         }
     }
 
@@ -1128,29 +1202,36 @@ impl<K, V> BTreeMap<K, V> {
     /// `range((Excluded(4), Included(10)))` will yield a left-exclusive, right-inclusive
     /// range from 4 to 10.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if range `start > end`.
-    /// Panics if range `start == end` and both bounds are `Excluded`.
+    /// Returns [`RangeError::StartGreaterThanEnd`] if the range's start bound is
+    /// greater than its end bound, and [`RangeError::EmptyExcludedRange`] if both
+    /// bounds are `Excluded` and equal. Unlike the standard library, this never
+    /// panics.
     ///
     /// # Examples
     ///
-    pub fn range_mut<T: ?Sized, R>(&mut self, range: R) -> RangeMut<'_, K, V>
+    pub fn range_mut<T: ?Sized, R>(&mut self, range: R) -> Result<RangeMut<'_, K, V>, RangeError>
     where
         T: Ord,
         K: Borrow<T> + Ord,
         R: RangeBounds<T>,
     {
+        // Capture the bounds exactly once so an adversarial `RangeBounds`
+        // implementation cannot change them between validation and use.
+        let start = range.start_bound();
+        let end = range.end_bound();
+        check_range_bounds(start, end)?;
         if let Some(root) = &mut self.root {
-            RangeMut {
-                inner: root.borrow_valmut().range_search(range),
+            Ok(RangeMut {
+                inner: root.borrow_valmut().range_search((start, end)),
                 _marker: PhantomData,
-            }
+            })
         } else {
-            RangeMut {
+            Ok(RangeMut {
                 inner: LeafRange::none(),
                 _marker: PhantomData,
-            }
+            })
         }
     }
 
@@ -1204,7 +1285,10 @@ impl<K, V> BTreeMap<K, V> {
         }
 
         let total_num = self.len();
-        let left_root = self.root.as_mut().unwrap(); // unwrap succeeds because not empty
+        // Logically unreachable: `self` was just checked to be non-empty.
+        let Some(left_root) = self.root.as_mut() else {
+            return Ok(Self::new_in(self.alloc));
+        };
 
         let right_root = left_root.split_off(key, self.alloc)?;
 
@@ -1865,9 +1949,15 @@ impl<'a, K, V, R> ExtractIfInner<'a, K, V, R> {
                     || {
                         // SAFETY: we will touch the root in a way that will not
                         // invalidate the position returned.
-                        let root = unsafe { self.dormant_root.take().unwrap().awaken() };
-                        root.pop_internal_level(alloc);
-                        self.dormant_root = Some(DormantMutRef::new(root).1);
+                        //
+                        // The root is always `Some` while this callback can run
+                        // (a root handle existed when the iterator was created);
+                        // skipping the impossible case keeps this panic-free.
+                        if let Some(dormant_root) = self.dormant_root.take() {
+                            let root = unsafe { dormant_root.awaken() };
+                            root.pop_internal_level(alloc);
+                            self.dormant_root = Some(DormantMutRef::new(root).1);
+                        }
                     },
                     alloc,
                 );
@@ -2142,24 +2232,6 @@ impl<K: Ord, V: Ord> Ord for BTreeMap<K, V> {
 impl<K: Debug, V: Debug> Debug for BTreeMap<K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
-    }
-}
-
-impl<K, Q: ?Sized, V> Index<&Q> for BTreeMap<K, V>
-where
-    K: Borrow<Q> + Ord,
-    Q: Ord,
-{
-    type Output = V;
-
-    /// Returns a reference to the value corresponding to the supplied key.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the key is not present in the `BTreeMap`.
-    #[inline]
-    fn index(&self, key: &Q) -> &V {
-        self.get(key).expect("no entry found for key")
     }
 }
 
@@ -2744,9 +2816,13 @@ impl<'a, K: Ord, V> CursorMutKey<'a, K, V> {
         let handle = match edge.insert_recursing(key, value, self.alloc, |ins, root_node| {
             // SAFETY: The handle to the newly inserted value is always on a
             // leaf node, so adding a new root node doesn't invalidate it.
-            let root = unsafe { self.root.reborrow().as_mut().unwrap() };
-            let mut parent = root.push_internal_level_with(root_node);
-            parent.push(ins.kv.0, ins.kv.1, ins.right);
+            //
+            // The root is always `Some` once a split reaches this point;
+            // skipping the impossible case keeps this path panic-free.
+            if let Some(root) = unsafe { self.root.reborrow().as_mut() } {
+                let mut parent = root.push_internal_level_with(root_node);
+                parent.push(ins.kv.0, ins.kv.1, ins.right);
+            }
         }) {
             Ok(handle) => handle,
             Err(e) => {
@@ -2797,9 +2873,13 @@ impl<'a, K: Ord, V> CursorMutKey<'a, K, V> {
         let handle = match edge.insert_recursing(key, value, self.alloc, |ins, root_node| {
             // SAFETY: The handle to the newly inserted value is always on a
             // leaf node, so adding a new root node doesn't invalidate it.
-            let root = unsafe { self.root.reborrow().as_mut().unwrap() };
-            let mut parent = root.push_internal_level_with(root_node);
-            parent.push(ins.kv.0, ins.kv.1, ins.right);
+            //
+            // The root is always `Some` once a split reaches this point;
+            // skipping the impossible case keeps this path panic-free.
+            if let Some(root) = unsafe { self.root.reborrow().as_mut() } {
+                let mut parent = root.push_internal_level_with(root_node);
+                parent.push(ins.kv.0, ins.kv.1, ins.right);
+            }
         }) {
             Ok(handle) => handle,
             Err(e) => {
@@ -2887,9 +2967,11 @@ impl<'a, K: Ord, V> CursorMutKey<'a, K, V> {
         *self.length -= 1;
         if emptied_internal_root {
             // SAFETY: This is safe since current does not point within the now
-            // empty root node.
-            let root = unsafe { self.root.reborrow().as_mut().unwrap() };
-            root.pop_internal_level(self.alloc);
+            // empty root node. The root is necessarily `Some` here; skipping the
+            // impossible case keeps this path panic-free.
+            if let Some(root) = unsafe { self.root.reborrow().as_mut() } {
+                root.pop_internal_level(self.alloc);
+            }
         }
         Some(kv)
     }
@@ -2915,9 +2997,11 @@ impl<'a, K: Ord, V> CursorMutKey<'a, K, V> {
         *self.length -= 1;
         if emptied_internal_root {
             // SAFETY: This is safe since current does not point within the now
-            // empty root node.
-            let root = unsafe { self.root.reborrow().as_mut().unwrap() };
-            root.pop_internal_level(self.alloc);
+            // empty root node. The root is necessarily `Some` here; skipping the
+            // impossible case keeps this path panic-free.
+            if let Some(root) = unsafe { self.root.reborrow().as_mut() } {
+                root.pop_internal_level(self.alloc);
+            }
         }
         Some(kv)
     }

@@ -41,10 +41,14 @@ These are not disabled by this port.
 | `FromIterator` / `From` | Not implemented (would be infallible). Tests use the `from_iter` / `map_from_array` helpers, backed by `BTreeMap::from_iter_in` / `from_array_in`. |
 | `Clone` / `clone_from` | The infallible `Clone` trait is intentionally not implemented. Tests use `clone_in` / `clone_from_in` and unwrap. |
 | Iteration-based sorting | `from_iter_in` / `from_array_in` sort with an in-place heapsort (the crate is `no_std` and does not depend on `alloc`'s `slice::sort_by`). Equal keys are therefore not guaranteed to retain the same value as std's stable sort; all other observable behaviour is unchanged. |
-| Internal invariant checks | The upstream tests call private `BTreeMap::root`, `node::CAPACITY`, `NodeRef::assert_min_len`, `Root::calc_length`, etc. This port exposes `#[doc(hidden)]` hooks (`BTreeMap::__capacity`, `__height`, `__check_invariants`, `__compact`, `__root_leaf_lens`) so the identical invariant checks can run from an integration test. |
+| Internal invariant checks | The upstream tests call private `BTreeMap::root`, `node::CAPACITY`, `NodeRef::assert_min_len`, `Root::calc_length`, etc. This port exposes `#[doc(hidden)]` hooks (`BTreeMap::__capacity`, `__height`, `__check_invariants`, `__compact`, `__root_leaf_lens`) so the identical invariant checks can run from an integration test. These hooks panic on invariant violations by design and are test-only; no normal public operation calls them. |
 | `dump_keys` | Upstream renders the tree hierarchy; this port's helper renders only the ordered key list, and only when a test assertion fails. |
 | `node::CAPACITY` | Exposed through `BTreeMap::<u8, u8>::__capacity()`; the value remains `2 * 6 - 1 = 11`. |
 | `test_insert_into_full_height_1` | Inspects the root/leaf lengths through `__root_leaf_lens` instead of private node references. |
+| `range` / `range_mut` | Return `Result<Range, RangeError>` instead of panicking. `RangeError` is shared with `BTreeSet` and has `StartGreaterThanEnd` and `EmptyExcludedRange` variants. The bounds are captured once and validated before the search, so an adversarial `RangeBounds` implementation cannot make the search see different bounds. |
+| Range tests | Upstream `test_range_equal_excluded`, `test_range_backwards_1..4`, and `test_range_panic_1..3` no longer use `#[should_panic]`: they assert `unwrap_err()` equals the relevant `RangeError` variant. `test_range_panic_*` was renamed to `test_range_error_*`. |
+| `Index` | `Index<&Q>` is not implemented (it panicked on a missing key). `test_borrow`, `test_retain`, and the append/merge macros use `get(...)` and assert on the `Option`. |
+| Order-chaos infrastructure test | `test_check_ord_chaos` still uses `#[should_panic]`, but it tests the test-only `check()` helper (`assert_strictly_ascending` on deliberately inconsistent `Ord` implementations), not a public map operation. No safe `BTreeMap` call panics there. |
 | Sorting/ordering utilities | `tests/support/` contains unmodified `crash_test.rs`, `ord_chaos.rs`, and `rng.rs` from `library/alloctests/testing/`. |
 
 ## Upstream API not ported
@@ -55,6 +59,7 @@ These are either unstable/nightly-only or allocation-infallible:
 |---|---|
 | `BTreeMap::new()` | Crate rule: constructors take `Alloc` via `new_in`. |
 | `impl Default`, `impl Clone`, `impl FromIterator`, `impl Extend`, `impl From<[(K, V); N]>` | Infallible traits that must allocate; the crate exposes fallible equivalents (`new_in`, `clone_in`, `clone_from_in`, `from_iter_in`, `from_array_in`, `extend`, `extend_ref`). |
+| `impl Index<&Q>` | Indexing panics if the key is missing, which the panic-free rule forbids. Use `get`/`get_mut`, which return `Option`. |
 | `Entry::or_try_insert_with`, `Entry::or_try_insert_with_key` | Nightly `try_entry` API; their generic error type cannot also carry `ReserveError` without changing the signature. The allocation-fallible `or_insert*` methods above cover the fallible insertion path. |
 | `IntoIter::default`, `IntoKeys::default`, `IntoValues::default` | Require `A: Default`; allocations need an explicit `Alloc`. The empty-iterator constructors can still be obtained from an empty map. |
 | `merge_iter.rs` | Only used by `BTreeSet`'s union/difference iterators, which are not part of this port. |

@@ -62,3 +62,26 @@ Loom, fuzzing, and a 32-bit target.
   `debug_assert!`s in those modules check internal invariants that the safe API
   cannot violate. User-supplied `Clone`/`Drop` implementations may still panic;
   the containers remain memory-safe and free their allocations in that case.
+
+## B-tree panic-free audit
+
+Public `BTreeMap`/`BTreeSet` operations do not panic on invalid input or key
+absence:
+
+- `BTreeMap::range` / `range_mut` and `BTreeSet::range` validate the captured
+  bounds once and return `RangeError` (`StartGreaterThanEnd`,
+  `EmptyExcludedRange`).
+- `Index`/`IndexMut` are not implemented; `get`/`get_mut` return `Option`.
+- Entry insertion, `append`, `merge`, `split_off`, `clone_in`, `from_iter_in`,
+  `from_array_in`, `extend`, and cursor insertion return `Result`.
+- `BTreeSet::get_or_insert_with` returns `GetOrInsertError::KeyMismatch` where
+  the standard library asserts the produced value equals the query.
+- Cursor navigation and removal return `Option`.
+
+The remaining hard checks are private node-layout invariants in
+`src/btree/node.rs`, `remove.rs`, `fix.rs`, and `split.rs`, plus the private
+`unsafe` navigation helpers in `src/btree/navigate.rs`. They are not reachable
+from safe code: every mutation splits a full node before pushing, merges only
+after `can_merge()`, and descends only through equal-height children. They are
+kept as runtime checks because they delimit `MaybeUninit` array writes; the
+`#[doc(hidden)]` `__check_invariants` hook is test-only and panics by design.

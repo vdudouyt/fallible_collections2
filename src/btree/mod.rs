@@ -21,6 +21,12 @@
 //!   been merged yet; the destination map always remains valid.
 //! * `BTreeMap::try_insert` returns `Result<Result<&mut V, OccupiedError>, ReserveError>`
 //!   so that allocation failure and key collision are both reportable.
+//! * [`BTreeMap::range`] and [`BTreeMap::range_mut`] return
+//!   `Result<_, RangeError>` instead of panicking on an impossible range.
+//! * `Index`/`IndexMut` are not implemented; use [`BTreeMap::get`] and
+//!   [`BTreeMap::get_mut`], which return `Option`.
+//! * Cursor insertions return `Result<_, InsertError>` (`Unordered` or
+//!   `Reserve`); cursor navigation and removal return `Option`.
 //!
 //! The port intentionally omits unstable-only entry helpers
 //! (`or_try_insert_with`, `or_try_insert_with_key`).
@@ -57,7 +63,7 @@ mod split;
 
 pub use map::{
     BTreeMap, Cursor, CursorMut, CursorMutKey, Entry, ExtractIf, InsertError, IntoIter, IntoKeys,
-    IntoValues, Iter, IterMut, Keys, OccupiedEntry, OccupiedError, Range, RangeMut,
+    IntoValues, Iter, IterMut, Keys, OccupiedEntry, OccupiedError, Range, RangeError, RangeMut,
     UnorderedKeyError, VacantEntry, Values, ValuesMut,
 };
 pub use set::BTreeSet;

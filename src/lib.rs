@@ -32,8 +32,8 @@ pub use arc::{Arc, Weak as ArcWeak};
 pub use binary_heap::BinaryHeap;
 pub use boxed::{Box, BoxedArrayIntoIter};
 pub use btree::{
-    BTreeMap, BTreeSet, Entry, InsertError, OccupiedEntry, OccupiedError, UnorderedKeyError,
-    VacantEntry,
+    BTreeMap, BTreeSet, Entry, InsertError, OccupiedEntry, OccupiedError, RangeError,
+    UnorderedKeyError, VacantEntry,
 };
 pub use c_string::{
     CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, FromVecWithNulError, NewError,
@@ -67,8 +67,8 @@ pub use vec_deque::{
 pub mod btree_map {
     pub use crate::btree::{
         BTreeMap, Cursor, CursorMut, CursorMutKey, Entry, ExtractIf, InsertError, IntoIter,
-        IntoKeys, IntoValues, Iter, IterMut, Keys, OccupiedEntry, OccupiedError, Range, RangeMut,
-        UnorderedKeyError, VacantEntry, Values, ValuesMut,
+        IntoKeys, IntoValues, Iter, IterMut, Keys, OccupiedEntry, OccupiedError, Range, RangeError,
+        RangeMut, UnorderedKeyError, VacantEntry, Values, ValuesMut,
     };
 }
 

@@ -30,6 +30,14 @@
 //   For a leaf node, "having an edge" only means we can identify a position in the node,
 //   since leaf edges are empty and need no data representation. In an internal node,
 //   an edge both identifies a position and contains a pointer to a child node.
+//
+// Panic policy: the `assert!`/`expect` checks in this private module guard the
+// layout invariants above. They are deliberate hard checks (rather than
+// `debug_assert!`) because the code immediately around them writes through
+// `MaybeUninit` arrays; if one were violated, proceeding would be UB. No safe,
+// public operation can violate them: callers split full nodes before pushing,
+// merge only when `can_merge()` holds, and descend only through nodes of equal
+// height. See `SAFETY.md` for the audit notes.
 
 use core::marker::PhantomData;
 use core::mem::{self, MaybeUninit};

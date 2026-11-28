@@ -34,7 +34,7 @@ panicking.
 | `extend` | The infallible `Extend` trait is intentionally not implemented. `test_extend_ref` uses the inherent fallible `extend_ref`. |
 | `FromIterator` / `From<[T; N]>` | Not implemented (they would be infallible allocating traits). Tests use `set_from_iter` / `set_from_array`, backed by `from_iter_in` / `from_array_in`. |
 | `Clone` / `clone_from` | The infallible `Clone` trait is intentionally not implemented. Tests use `clone_in` / `clone_from_in`. The compile-time `test_ord_absence` helper also uses this form, so it still accepts non-`Ord` elements. |
-| `range` | Returns `Result<Range, RangeError>` instead of panicking. `test_range_error_1` asserts `RangeError::StartGreaterThanEnd`; `test_range_error_2` asserts `RangeError::EmptyExcludedRange`. The range bounds are captured once and validated before being passed to the map, so an adversarial `RangeBounds` implementation cannot make the inner map panic. |
+| `range` | Returns `Result<Range, RangeError>` instead of panicking. `test_range_error_1` asserts `RangeError::StartGreaterThanEnd`; `test_range_error_2` asserts `RangeError::EmptyExcludedRange`. `RangeError` is defined alongside `BTreeMap` and re-exported here; the range bounds are captured once and validated by `BTreeMap::range` on the captured pair, so an adversarial `RangeBounds` implementation cannot make the inner map panic. |
 | Cursors | Cursor insertion is fallible: unchecked insertion returns `Result<(), ReserveError>` and checked insertion returns `Result<(), InsertError>` (whose variants are `Unordered` and `Reserve`). |
 | Set operators | `Sub`, `BitAnd`, `BitOr`, `BitXor`, `Default`, `FromIterator`, `From`, `Extend`, and `Clone` trait impls are not implemented because they allocate infallibly. Fallible inherent equivalents are added: `difference_in`, `intersection_in`, `symmetric_difference_in`, `union_in`. |
 | `TrustedLen` | Not implemented: it is a nightly-only trait and would require an unstable impl. `ExactSizeIterator` and `FusedIterator` are implemented. |
@@ -99,5 +99,23 @@ allocation, and asserts:
 * `cargo test`: all tests pass, including 45 in `tests/btree_set.rs` and 13 in
   `tests/btree_set_fallible.rs`.
 * `cargo clippy --lib -- -D warnings`: clean.
-* `cargo +nightly miri test --test btree_set`: 45 passed, 0 failed, no UB
-  diagnostics.
+* `cargo +nightly miri test --test btree_map --test btree_set --test
+  btree_fallible --test btree_set_fallible --lib`: all B-tree suites pass with
+  no UB diagnostics.
+
+## Panic-free audit
+
+`BTreeSet` has no `panic!`, `assert!`, `unwrap`, `expect`, or `unreachable!`
+in its safe-API paths. The set-level operations that can fail already return
+`Result`/`Option`:
+
+* `range` → `Result<_, RangeError>`
+* `get_or_insert_with` → `Result<_, GetOrInsertError>` (`KeyMismatch` replaces
+  the standard library's assertion that the produced value equals the query)
+* cursor `insert_after` / `insert_before` → `Result<_, InsertError>`
+* cursor navigation and removal → `Option`
+
+The shared node/search internals retain the standard library's hard invariant
+checks (for example node capacity and equal-height descent). Those are private
+and cannot be triggered by a safe set operation; `SAFETY.md` records the
+reasoning.
