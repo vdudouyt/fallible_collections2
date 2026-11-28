@@ -21,6 +21,16 @@ Loom, fuzzing, and a 32-bit target.
 | Fuzzing | `cd fuzz && cargo +nightly fuzz run collections -- -max_total_time=30` | 298,648 runs, no crash |
 | 32-bit (i686 musl) | `cargo test --target i686-unknown-linux-musl` | all tests passed |
 
+The full Miri, sanitizer, Loom, fuzzing, and 32-bit rows above were captured at
+the pre-panic-free integration point (`567ad4e`). After the panic-free reworks,
+`cargo test` (1248 tests), formatting, clippy, and docs were rerun on the final
+tree. Targeted Miri was rerun for `Vec`/`RawVec`, `Box`/`Rc`/`Arc`, `VecDeque`,
+and `BTreeMap`/`BTreeSet`. The final `HashMap`/`HashSet` panic-free change has
+not completed a post-rework Miri pass: `hash_map` passed, but `hash_set` was
+interrupted during its randomized model test, whose Miri workload has since
+been scaled down. Re-running the targeted sanitizer/cross/Miri matrix is the
+remaining verification step.
+
 ## CI workflows
 
 - `.github/workflows/tests.yml` — debug, release, Loom, vendored hashbrown.
