@@ -12,9 +12,9 @@ Loom, fuzzing, and a 32-bit target.
 | Stable release | `cargo test --release` | all passed |
 | Vendored hashbrown | `cargo test --manifest-path vendor/hashbrown/Cargo.toml` | 113 tests + 275 doc-tests passed |
 | Miri, Stacked Borrows | `cargo +nightly miri test` | full suite passed, including `arc_drop_dereferenceable_race` |
-| Miri, Tree Borrows | `MIRIFLAGS="-Zmiri-tree-borrows" cargo +nightly miri test --test fallible --test weak --test arc --test rc --test boxed --test btree_map --test vec_deque --test vec` | passed |
+| Miri, Tree Borrows (fast subset) | `MIRIFLAGS="-Zmiri-tree-borrows" cargo +nightly miri test --test fallible --test weak --test arc --test rc --test boxed --test btree_map --test vec_deque --test vec` | passed |
 | Miri, strict provenance | `MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri test --test fallible --test weak --test arc --test rc --test boxed --test btree_map` | passed |
-| Miri, vendored hashbrown | `cargo +nightly miri test --manifest-path vendor/hashbrown/Cargo.toml --lib` | 103 passed, 2 ignored |
+| Miri, vendored hashbrown | `cargo +nightly miri test --manifest-path vendor/hashbrown/Cargo.toml --lib` and the Miri-compatible integration tests (`equivalent_trait`, `hasher_unwind`, `serde`) | 103 unit + 7 integration tests passed, 2 ignored |
 | AddressSanitizer | `ASAN_OPTIONS=allocator_may_return_null=1 RUSTFLAGS="-Zsanitizer=address" cargo +nightly test --tests` | all tests passed |
 | ThreadSanitizer | `RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std --test weak --test arc` | 53 passed |
 | Loom | `cargo test --features loom --test loom_arc` | 3 models passed |
@@ -33,14 +33,19 @@ Loom, fuzzing, and a 32-bit target.
 ## Known limitations
 
 - Miri, ASan, TSan, Loom, and fuzzing are evidence, not a proof of soundness.
-- The custom allocator callbacks are trusted. A `malloc`/`realloc`/`free`
-  implementation that does not honor the documented contract can still cause
-  undefined behavior.
+- User-supplied `malloc`/`realloc`/`free` callbacks are part of the caller's
+  unsafe contract. Correctness of third-party allocator implementations is out
+  of scope for this crate.
 - Rust has no supported `-Zsanitizer=undefined`; UBSan is not available. ASan,
   TSan, Miri, and overflow/debug assertions are used instead.
+- Full Tree Borrows over the entire suite is intentionally **not** run: it
+  takes hours. CI runs the unsafe-heavy subset listed above; the full suite
+  runs under Stacked Borrows.
 - Miri skips `#[cfg_attr(miri, ignore)]` OOM-signalling tests and runs only the
   tested code paths.
-- The vendored hashbrown integration tests (as opposed to its unit tests) are
-  not all run under Miri.
+- Vendored hashbrown `rayon` integration tests are not Miri-compatible: the
+  rayon/crossbeam-epoch global worker pool leaves threads running when the
+  Miri process ends. They run under ASan and the normal suite. Upstream already
+  marks `set.rs` and `hasher.rs` as `cfg(not(miri))`.
 - The `panic-free` API rule is not yet implemented; the crate still has the
   documented indexing/bounds/refcount panics.

@@ -8,3 +8,4 @@ In this crate, we're porting the standard structures from Rust's standard librar
 * For each ported struct, also take all comprehensive tests from original 1.99.0 standard library source code and make sure all of them are passing for us
 * no_std
 * panic-free
+* All ported structs/functions should have a comprehensive testing suite to prove complete production safeness against memory sound issues/UBs (Miri and others)

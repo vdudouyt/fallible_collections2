@@ -51,7 +51,10 @@ jobs:
 
   tree-borrows:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    # Full Tree Borrows over every target takes hours; this job intentionally
+    # uses a subset of the unsafe-heavy suites (the "older model"). Full-suite
+    # Miri still runs under Stacked Borrows above.
+    timeout-minutes: 120
     env:
       MIRIFLAGS: "-Zmiri-tree-borrows"
 
@@ -159,5 +162,18 @@ jobs:
       - name: Set up Miri sysroot
         run: cargo miri setup
 
+      # `tests/set.rs` and `tests/hasher.rs` are upstream `cfg(not(miri))`
+      # tests. `tests/rayon.rs` is excluded because rayon/crossbeam-epoch's
+      # global worker pool is not Miri-compatible; it is covered by ASan and
+      # the normal test workflow instead.
       - name: Run vendored hashbrown unit tests under Miri
         run: cargo miri test --manifest-path vendor/hashbrown/Cargo.toml --lib
+
+      - name: Run Miri-compatible hashbrown integration tests
+        run: >-
+          cargo miri test
+          --manifest-path vendor/hashbrown/Cargo.toml
+          --test equivalent_trait
+          --test hasher_unwind
+          --test serde
+          --features serde
