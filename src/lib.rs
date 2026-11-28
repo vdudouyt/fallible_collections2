@@ -12,9 +12,11 @@ pub mod alloc;
 pub mod arc;
 pub mod boxed;
 mod btree;
+pub mod ffi;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
+pub mod path;
 mod raw_vec;
 mod rc;
 mod vec;
@@ -26,8 +28,13 @@ pub use boxed::{Box, BoxedArrayIntoIter};
 pub use btree::{
     BTreeMap, Entry, InsertError, OccupiedEntry, OccupiedError, UnorderedKeyError, VacantEntry,
 };
+pub use ffi::{OsStr, OsString};
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
+pub use path::{
+    Ancestors, Component, Components, Display as PathDisplay, Iter as PathIter, NormalizeError,
+    Path, PathBuf, PathError, Prefix, PrefixComponent, StripPrefixError,
+};
 pub use raw_vec::ReserveError;
 pub use rc::{Rc, Weak};
 pub use vec::{ChunkError, Drain, ExtractIf, IntoIter, PeekMut, Splice, Vec};
