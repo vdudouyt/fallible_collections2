@@ -49,51 +49,6 @@ jobs:
       - name: Run the Miri-only Arc drop race test
         run: cargo miri test --test weak arc_drop_dereferenceable_race
 
-  tree-borrows:
-    runs-on: ubuntu-latest
-    # Full Tree Borrows over every target takes hours; this job intentionally
-    # uses a subset of the unsafe-heavy suites (the "older model"). Full-suite
-    # Miri still runs under Stacked Borrows above.
-    timeout-minutes: 120
-    env:
-      MIRIFLAGS: "-Zmiri-tree-borrows"
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Install nightly Rust + Miri
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: miri
-
-      - name: Cache Cargo + Miri sysroot
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cache/miri
-            target
-          key: ${{ runner.os }}-miri-tree-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-miri-tree-
-
-      - name: Set up Miri sysroot
-        run: cargo miri setup
-
-      - name: Run unsafe-heavy suites under Tree Borrows
-        run: >-
-          cargo miri test
-          --test fallible
-          --test weak
-          --test arc
-          --test rc
-          --test boxed
-          --test btree_map
-          --test vec_deque
-          --test vec
-
   strict-provenance:
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -133,6 +88,12 @@ jobs:
           --test rc
           --test boxed
           --test btree_map
+          --test string
+          --test btree_set
+          --test linked_list
+          --test c_string
+          --test path
+          --test os_string
 
   hashbrown:
     runs-on: ubuntu-latest

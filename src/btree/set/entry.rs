@@ -16,7 +16,7 @@ use crate::raw_vec::ReserveError;
 /// This `enum` is constructed from the [`entry`] method on [`BTreeSet`].
 ///
 /// [`BTreeSet`]: super::BTreeSet
-/// [`entry`]: BTreeSet::entry
+/// [`entry`]: crate::BTreeSet::entry
 pub enum Entry<'a, T: 'a> {
     /// An occupied entry.
     Occupied(OccupiedEntry<'a, T>),
