@@ -15,6 +15,7 @@ mod btree;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
+pub mod linked_list;
 mod raw_vec;
 mod rc;
 mod string;
@@ -30,6 +31,7 @@ pub use btree::{
 };
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
+pub use linked_list::{LinkedList, ListError};
 pub use raw_vec::ReserveError;
 pub use rc::{Rc, Weak};
 pub use string::{

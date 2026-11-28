@@ -83,6 +83,17 @@ impl Alloc {
             unsafe { (self.free)(ptr) };
         }
     }
+
+    /// Returns `true` when both handles use the same allocation callbacks.
+    ///
+    /// Containers use this before transferring ownership of allocations
+    /// between instances (for example `LinkedList::append`): freeing memory
+    /// through different callbacks would violate the allocator contract.
+    pub fn is_same(self, other: Self) -> bool {
+        core::ptr::fn_addr_eq(self.malloc, other.malloc)
+            && core::ptr::fn_addr_eq(self.realloc, other.realloc)
+            && core::ptr::fn_addr_eq(self.free, other.free)
+    }
 }
 
 /// Alignment guaranteed by C `malloc`/`realloc`.
