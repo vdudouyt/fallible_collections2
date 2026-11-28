@@ -1,3 +1,7 @@
 /target
 /vendor/hashbrown/target/
 /vendor/hashbrown/Cargo.lock
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/Cargo.lock

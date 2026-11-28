@@ -33,9 +33,12 @@ use core::hint;
 use core::mem::{self, ManuallyDrop};
 use core::ops::Deref;
 use core::ptr::{self, NonNull};
-use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-use core::sync::atomic::{self, AtomicUsize};
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 
+// Reference-count RMWs use `AcqRel` rather than `Release` followed by an
+// `Acquire` fence. TSan does not model fences, and `AcqRel` provides the same
+// (stronger) synchronization without producing a false-positive data race.
 use crate::alloc::Alloc;
 use crate::raw_vec::ReserveError;
 use crate::vec::Vec;
@@ -360,13 +363,11 @@ impl<T> Arc<T> {
         if this
             .counts()
             .strong
-            .compare_exchange(1, 0, Relaxed, Relaxed)
+            .compare_exchange(1, 0, Acquire, Relaxed)
             .is_err()
         {
             return Err(this);
         }
-
-        atomic::fence(Acquire);
 
         let this = ManuallyDrop::new(this);
         // SAFETY: we just took ownership of the only strong reference, so the
@@ -385,11 +386,9 @@ impl<T> Arc<T> {
     #[inline]
     pub fn into_inner(this: Self) -> Option<T> {
         let this = ManuallyDrop::new(this);
-        if this.counts().strong.fetch_sub(1, Release) != 1 {
+        if this.counts().strong.fetch_sub(1, AcqRel) != 1 {
             return None;
         }
-
-        atomic::fence(Acquire);
 
         // SAFETY: the fetch_sub took ownership of the last strong reference and
         // the data is initialized.
@@ -940,10 +939,9 @@ impl<T: ?Sized> Deref for Arc<T> {
 impl<T: ?Sized> Drop for Arc<T> {
     #[inline]
     fn drop(&mut self) {
-        if self.counts().strong.fetch_sub(1, Release) != 1 {
+        if self.counts().strong.fetch_sub(1, AcqRel) != 1 {
             return;
         }
-        atomic::fence(Acquire);
         // SAFETY: we own the last strong reference.
         unsafe { self.drop_slow() };
     }
@@ -1217,8 +1215,7 @@ impl<T: ?Sized> Drop for Weak<T> {
         // SAFETY: the allocation is kept alive by this weak reference.
         let weak = unsafe { &*ptr::addr_of!((*inner_ptr.as_ptr()).weak) };
 
-        if weak.fetch_sub(1, Release) == 1 {
-            atomic::fence(Acquire);
+        if weak.fetch_sub(1, AcqRel) == 1 {
             // SAFETY: this was the last weak reference.
             unsafe { dealloc_inner(inner_ptr, self.alloc) };
         }

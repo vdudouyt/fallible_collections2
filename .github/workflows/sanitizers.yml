@@ -1,0 +1,67 @@
+name: Sanitizers
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  address:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-Zsanitizer=address"
+      ASAN_OPTIONS: "allocator_may_return_null=1"
+      CARGO_TARGET_DIR: target/asan
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/asan
+          key: ${{ runner.os }}-asan-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-asan-
+
+      # Doctests are excluded: rustdoc's test binary is not linked against the
+      # sanitizer runtime in this setup.
+      - name: Run tests under AddressSanitizer
+        run: cargo test --tests --target x86_64-unknown-linux-gnu
+
+  thread:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-Zsanitizer=thread"
+      CARGO_TARGET_DIR: target/tsan
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust + rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/tsan
+          key: ${{ runner.os }}-tsan-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-tsan-
+
+      # `-Zbuild-std` is required so std and dependencies share the sanitizer
+      # ABI. Arc/Weak are the thread-shared types in this crate.
+      - name: Run Arc/Weak tests under ThreadSanitizer
+        run: cargo test -Zbuild-std --test weak --test arc --target x86_64-unknown-linux-gnu

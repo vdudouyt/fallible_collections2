@@ -8,3 +8,8 @@ license = "MIT OR Apache-2.0"
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
 hashbrown = { path = "vendor/hashbrown", features = ["rustc-internal-api"] }
 libc = "0.2"
+loom = { version = "0.7", optional = true }
+
+[features]
+# Compiles Arc/Weak with loom's atomics for `tests/loom_arc.rs`.
+loom = ["dep:loom"]

@@ -88,7 +88,8 @@ pub(crate) fn alloc_bytes(
     if base.is_null() {
         return Err(ReserveError::AllocationFailed);
     }
-    let base_addr = base as usize;
+    let base_ptr = base.cast::<u8>();
+    let base_addr = base_ptr as usize;
     let start = match base_addr
         .checked_add(HEADER)
         .and_then(|n| n.checked_add(align - 1))
@@ -101,7 +102,12 @@ pub(crate) fn alloc_bytes(
         }
     };
     let data_addr = start & !(align - 1);
-    let data = data_addr as *mut u8;
+    // Align by pointer arithmetic so the resulting pointer keeps the
+    // provenance of `base`.
+    let padding = data_addr - base_addr;
+    // SAFETY: `padding` is within the `HEADER + align - 1` slack included in
+    // `total`.
+    let data = unsafe { base_ptr.add(padding) };
 
     // SAFETY: `data - HEADER >= base`, and the write is unaligned-safe.
     unsafe {

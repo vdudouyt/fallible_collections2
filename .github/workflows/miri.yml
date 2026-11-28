@@ -48,3 +48,116 @@ jobs:
       # future target change cannot silently drop it from the Miri job.
       - name: Run the Miri-only Arc drop race test
         run: cargo miri test --test weak arc_drop_dereferenceable_race
+
+  tree-borrows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      MIRIFLAGS: "-Zmiri-tree-borrows"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust + Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Cache Cargo + Miri sysroot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/miri
+            target
+          key: ${{ runner.os }}-miri-tree-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-miri-tree-
+
+      - name: Set up Miri sysroot
+        run: cargo miri setup
+
+      - name: Run unsafe-heavy suites under Tree Borrows
+        run: >-
+          cargo miri test
+          --test fallible
+          --test weak
+          --test arc
+          --test rc
+          --test boxed
+          --test btree_map
+          --test vec_deque
+          --test vec
+
+  strict-provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      MIRIFLAGS: "-Zmiri-strict-provenance"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust + Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Cache Cargo + Miri sysroot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/miri
+            target
+          key: ${{ runner.os }}-miri-provenance-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-miri-provenance-
+
+      - name: Set up Miri sysroot
+        run: cargo miri setup
+
+      - name: Run allocation-heavy suites with strict provenance
+        run: >-
+          cargo miri test
+          --test fallible
+          --test weak
+          --test arc
+          --test rc
+          --test boxed
+          --test btree_map
+
+  hashbrown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust + Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Cache Cargo + Miri sysroot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/miri
+            target
+          key: ${{ runner.os }}-miri-hashbrown-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-miri-hashbrown-
+
+      - name: Set up Miri sysroot
+        run: cargo miri setup
+
+      - name: Run vendored hashbrown unit tests under Miri
+        run: cargo miri test --manifest-path vendor/hashbrown/Cargo.toml --lib
