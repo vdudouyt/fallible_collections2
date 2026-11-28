@@ -39,6 +39,39 @@
 | `test_into_iter_next_chunk*`, `test_into_iter_advance_by` | `IntoIter` provides stable inherent equivalents (`next_chunk`, `next_chunk_back`, `advance_by`, `advance_back_by`); the error type borrows the remaining elements. |
 | `test_into_iter_clone` | Uses std's `array::IntoIter` clone; the Vec sink is collected with `collect_in`. |
 
+## Panic-free API adaptations
+
+`Vec` and `RawVec` no longer panic on bad input. Operations that the standard
+library panics on return an error instead, so the upstream `#[should_panic]`
+tests now assert errors. `Vec` also no longer implements `Index`/`IndexMut`
+itself (it still derefs to `[T]`; see below).
+
+| Test | Adaptation |
+|---|---|
+| `test_index_out_of_bounds`, `test_slice_out_of_bounds_1`..`5` | Use the slice `get`/`get_mut` accessors, which return `Option`; `test_indexing` and `test_index` use `get`/`as_slice`. |
+| `test_swap_remove_empty`, `max_remove`, `max_swap_remove` | Assert `Err(VecIndexError::OutOfBounds)`. |
+| `max_insert` | Asserts `Err(VecError::Index(VecIndexError::OutOfBounds))`. |
+| `test_drain_out_of_bounds`, `test_drain_inclusive_out_of_bounds`, `test_drain_index_overflow`, `test_drain_start_overflow`, `test_drain_end_overflow` | Assert `Err(VecRangeError::OutOfBounds)`. |
+| `test_splice_out_of_bounds`, `test_splice_inclusive_out_of_bounds`, `max_splice` | Assert `Err(VecError::Range(VecRangeError::OutOfBounds))`. |
+| `extract_if_out_of_bounds` | Asserts `Err(VecRangeError::OutOfBounds)`; the vector is unchanged. |
+| `test_extend_from_within_out_of_rande` | Asserts `Err(VecError::Range(VecRangeError::OutOfBounds))`. |
+| `test_into_flattened_size_overflow` | Returns `Err(ReserveError::CapacityOverflow)`; the elements are dropped and the allocation released. |
+| `test_vec_truncate_fail` | The panic comes from the element's `Drop`, not from `Vec`, so it is wrapped in `catch_unwind`. |
+| `test_try_remove` | Renamed to `test_remove`; the non-std `try_remove` helper was removed in favour of `remove` returning `Result<T, IndexError>`. |
+
+Additional tests introduced by the port: `test_drain_start_greater_than_end`
+covers `RangeError::StartGreaterThanEnd`, and `vec_index_and_range_errors`
+checks that every index/range error path leaves the vector untouched.
+
+### Indexing
+
+`Vec` keeps `Deref<Target = [T]>` (a plain, non-panicking conversion) but drops
+its own `Index`/`IndexMut` impls. Writing `v[i]` still compiles: the expression
+resolves to `core`'s slice `Index` impl through the deref, and *that* impl
+panics on out-of-bounds indices. Slice trait panics belong to `core::slice`, not
+to this crate, and every inherent `Vec` operation is panic-free. Tests use
+`get`/`get_mut`/`as_slice` when an index may be invalid.
+
 ## `raw_vec` tests
 
 `src/raw_vec/tests.rs` is adapted from `alloc/src/raw_vec/tests.rs`. The ZST

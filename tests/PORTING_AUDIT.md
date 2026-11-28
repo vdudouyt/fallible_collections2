@@ -7,7 +7,7 @@ checked against the upstream tree.
 
 | Type | Upstream test source(s) | Functions / generated tests | Status |
 |---|---|---|---|
-| `Vec` | `alloctests/tests/vec.rs`, `alloc/src/raw_vec/tests.rs` | 154 + 6 | All 154 `Vec` tests and all 6 `raw_vec` tests present by name; 137 `Vec` tests enabled, 17 disabled (documented in `tests/EXCLUSIONS.md`). The two upstream ZST reserve-panic tests keep their names but assert `Err(CapacityOverflow)`. |
+| `Vec` | `alloctests/tests/vec.rs`, `alloc/src/raw_vec/tests.rs` | 154 + 6 | All 154 `Vec` tests and all 6 `raw_vec` tests present by name; 137 of the upstream `Vec` tests are enabled and 17 are disabled (documented in `tests/EXCLUSIONS.md`), plus 2 panic-free regression tests. The upstream panic tests (`insert`/`remove`/`swap_remove`/`split_off`/`drain`/`splice`/`extract_if`/`extend_from_within` bounds, `into_flattened` length overflow, and the two ZST reserve-overflow tests) keep their names but assert errors. `Vec` no longer has `Index`/`IndexMut`. |
 | `VecDeque` | `alloc/src/collections/vec_deque/tests.rs`, `alloctests/tests/vec_deque.rs` | 49 + 115 | All 164 present and enabled. The 7 `#[bench]` functions are not tests. |
 | `VecDeque` alloc-error | `alloctests/tests/vec_deque_alloc_error.rs` | 1 | Adapted to the fallible API as `shrink_failure_is_returned_not_unwound` (the upstream test expects `handle_alloc_error` to unwind; ours returns `Err`). |
 | `HashMap` | `std/src/collections/hash/map/tests.rs` | 52 | All ported; plus 10 fallible, 1 `eq_diff_len`, 1 Vec regression test. |
@@ -38,10 +38,10 @@ Not ported yet: `ThinBox` (unstable).
 
 ## Totals
 
-- Top-level crate (`cargo test`): **1239 tests**, all passing.
+- Top-level crate (`cargo test`): **1241 tests**, all passing.
 - Vendored hashbrown (`cargo test --manifest-path vendor/hashbrown/Cargo.toml`):
   **113 tests + 275 doc-tests**, all passing.
-- Combined: **1352 test functions + 275 hashbrown doc-tests**.
+- Combined: **1354 test functions + 275 hashbrown doc-tests**.
 
 The Miri-only Arc test `arc_drop_dereferenceable_race` is present under
 `#[cfg(miri)]` and passes under `cargo +nightly miri test --test weak

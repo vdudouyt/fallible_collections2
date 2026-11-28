@@ -4,6 +4,11 @@ use core::ops::{Deref, DerefMut};
 use super::Vec;
 
 /// A mutable reference to the last element of a [`Vec`].
+///
+/// The guard can only be built for a non-empty vector ([`Vec::peek_mut`]
+/// returns `None` otherwise) and it borrows the vector exclusively, so the
+/// vector cannot become empty while the guard is alive. The `unchecked`
+/// accesses below therefore rely on that invariant instead of panicking.
 pub struct PeekMut<'a, T> {
     vec: &'a mut Vec<T>,
 }
@@ -18,8 +23,11 @@ impl<'a, T> PeekMut<'a, T> {
     }
 
     /// Removes the peeked value from the vector and returns it.
+    ///
+    /// This never panics: see the invariant documented on [`PeekMut`].
     pub fn pop(this: Self) -> T {
-        // SAFETY: `PeekMut` is only constructed for a non-empty vector.
+        // SAFETY: `PeekMut` is only constructed for a non-empty vector, and the
+        // exclusive borrow prevents any other safe code from emptying it.
         unsafe { this.vec.pop().unwrap_unchecked() }
     }
 }

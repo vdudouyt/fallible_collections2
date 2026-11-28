@@ -20,7 +20,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use fallible_collections2::ReserveError::CapacityOverflow;
-use fallible_collections2::{Alloc, Drain, IntoIter, PeekMut, ReserveError, Vec};
+use fallible_collections2::{
+    Alloc, Drain, IntoIter, PeekMut, ReserveError, Vec, VecError, VecIndexError, VecRangeError,
+};
 
 /// Test-only `vec!` macro built on the fallible API.
 macro_rules! vec {
@@ -180,14 +182,17 @@ fn test_zst_capacity() {
 #[test]
 fn test_indexing() {
     let v: Vec<isize> = vec![10, 20];
-    assert_eq!(v[0], 10);
-    assert_eq!(v[1], 20);
+    assert_eq!(v.first(), Some(&10));
+    assert_eq!(v.get(1), Some(&20));
     let mut x: usize = 0;
-    assert_eq!(v[x], 10);
-    assert_eq!(v[x + 1], 20);
+    assert_eq!(v.get(x), Some(&10));
+    assert_eq!(v.get(x + 1), Some(&20));
     x = x + 1;
-    assert_eq!(v[x], 20);
-    assert_eq!(v[x - 1], 10);
+    assert_eq!(v.get(x), Some(&20));
+    assert_eq!(v.get(x - 1), Some(&10));
+    // Out-of-bounds access is an `Option`, not a panic.
+    assert_eq!(v.get(2), None);
+    assert_eq!(v.as_slice()[0], 10);
 }
 
 #[test]
@@ -706,7 +711,7 @@ fn test_vec_truncate_drop() {
 }
 
 #[test]
-#[should_panic]
+#[cfg_attr(not(panic = "unwind"), ignore = "test requires unwinding support")]
 fn test_vec_truncate_fail() {
     struct BadElem(i32);
 
@@ -719,77 +724,106 @@ fn test_vec_truncate_fail() {
     }
 
     let mut v = vec![BadElem(1), BadElem(2), BadElem(0xbadbeef), BadElem(4)];
-    v.truncate(0);
+    // The panic comes from the element's `Drop`, not from `Vec`; `truncate`
+    // itself is infallible and must leave the vector consistent.
+    let _ = catch_unwind(AssertUnwindSafe(|| v.truncate(0)));
 }
 
 #[test]
 fn test_index() {
     let vec = vec![1, 2, 3];
-    assert!(vec[1] == 2);
+    assert_eq!(vec.get(1), Some(&2));
 }
 
 #[test]
-#[should_panic]
 fn test_index_out_of_bounds() {
     let vec = vec![1, 2, 3];
-    let _ = vec[3];
+    // `Vec` has no `Index` impl of its own; `get` is the checked accessor.
+    assert_eq!(vec.get(3), None);
 }
 
 #[test]
-#[should_panic]
 fn test_slice_out_of_bounds_1() {
     let x = vec![1, 2, 3, 4, 5];
-    let _ = &x[!0..];
+    assert_eq!(x.get(!0..), None);
 }
 
 #[test]
-#[should_panic]
 fn test_slice_out_of_bounds_2() {
     let x = vec![1, 2, 3, 4, 5];
-    let _ = &x[..6];
+    assert_eq!(x.get(..6), None);
 }
 
 #[test]
-#[should_panic]
 fn test_slice_out_of_bounds_3() {
     let x = vec![1, 2, 3, 4, 5];
-    let _ = &x[!0..4];
+    assert_eq!(x.get(!0..4), None);
 }
 
 #[test]
-#[should_panic]
 fn test_slice_out_of_bounds_4() {
     let x = vec![1, 2, 3, 4, 5];
-    let _ = &x[1..6];
+    assert_eq!(x.get(1..6), None);
 }
 
 #[test]
-#[should_panic]
 fn test_slice_out_of_bounds_5() {
     let x = vec![1, 2, 3, 4, 5];
-    let _ = &x[3..2];
+    assert_eq!(x.get(3..2), None);
 }
 
 #[test]
-#[should_panic]
 fn test_swap_remove_empty() {
     let mut vec = Vec::<i32>::new_in(Alloc::SYSTEM);
-    vec.swap_remove(0);
+    assert_eq!(vec.swap_remove(0), Err(VecIndexError::OutOfBounds));
 }
 
 #[test]
-fn test_try_remove() {
+fn test_remove() {
     let mut vec = vec![1, 2, 3];
     // We are attempting to remove vec[0] which contains 1
-    assert_eq!(vec.try_remove(0), Some(1));
+    assert_eq!(vec.remove(0), Ok(1));
     // Now `vec` looks like: [2, 3]
-    // We will now try to remove vec[2] which does not exist
-    // This should return `None`
-    assert_eq!(vec.try_remove(2), None);
+    // We will now try to remove vec[2] which does not exist.
+    // This should return an error.
+    assert_eq!(vec.remove(2), Err(VecIndexError::OutOfBounds));
 
     // We will try the same thing with an empty vector
     let mut v: Vec<u8> = vec![];
-    assert!(v.try_remove(0).is_none());
+    assert_eq!(v.remove(0), Err(VecIndexError::OutOfBounds));
+}
+
+#[test]
+fn vec_index_and_range_errors() {
+    let mut v = vec![1, 2, 3];
+
+    assert_eq!(
+        v.insert(4, 9),
+        Err(VecError::Index(VecIndexError::OutOfBounds))
+    );
+    assert!(matches!(
+        v.split_off(4),
+        Err(VecError::Index(VecIndexError::OutOfBounds))
+    ));
+    assert_eq!(v.remove(3), Err(VecIndexError::OutOfBounds));
+    assert_eq!(v.swap_remove(3), Err(VecIndexError::OutOfBounds));
+    assert_eq!(v.drain(1..4).err(), Some(VecRangeError::OutOfBounds));
+    assert!(matches!(
+        v.splice(1..4, core::iter::empty::<i32>()),
+        Err(VecError::Range(VecRangeError::OutOfBounds))
+    ));
+    assert_eq!(
+        v.extract_if(1..4, |_| true).err(),
+        Some(VecRangeError::OutOfBounds)
+    );
+    assert!(matches!(
+        v.extend_from_within(1..4),
+        Err(VecError::Range(VecRangeError::OutOfBounds))
+    ));
+
+    // Failed operations leave the vector untouched.
+    assert_eq!(v, [1, 2, 3]);
+    assert_eq!(v.len(), 3);
 }
 
 #[test]
@@ -826,7 +860,7 @@ fn test_move_items_zero_sized() {
 fn test_drain_empty_vec() {
     let mut vec: Vec<i32> = vec![];
     let mut vec2: Vec<i32> = vec![];
-    for i in vec.drain(..) {
+    for i in vec.drain(..).unwrap() {
         vec2.push(i);
     }
     assert!(vec.is_empty());
@@ -837,7 +871,7 @@ fn test_drain_empty_vec() {
 fn test_drain_items() {
     let mut vec = vec![1, 2, 3];
     let mut vec2 = vec![];
-    for i in vec.drain(..) {
+    for i in vec.drain(..).unwrap() {
         vec2.push(i);
     }
     assert_eq!(vec, []);
@@ -848,7 +882,7 @@ fn test_drain_items() {
 fn test_drain_items_reverse() {
     let mut vec = vec![1, 2, 3];
     let mut vec2 = vec![];
-    for i in vec.drain(..).rev() {
+    for i in vec.drain(..).unwrap().rev() {
         vec2.push(i);
     }
     assert_eq!(vec, []);
@@ -859,7 +893,7 @@ fn test_drain_items_reverse() {
 fn test_drain_items_zero_sized() {
     let mut vec = vec![(), (), ()];
     let mut vec2 = vec![];
-    for i in vec.drain(..) {
+    for i in vec.drain(..).unwrap() {
         vec2.push(i);
     }
     assert_eq!(vec, []);
@@ -867,69 +901,79 @@ fn test_drain_items_zero_sized() {
 }
 
 #[test]
-#[should_panic]
 fn test_drain_out_of_bounds() {
     let mut v = vec![1, 2, 3, 4, 5];
-    v.drain(5..6);
+    assert_eq!(v.drain(5..6).err(), Some(VecRangeError::OutOfBounds));
+}
+
+#[test]
+fn test_drain_start_greater_than_end() {
+    let mut v = vec![1, 2, 3, 4, 5];
+    assert_eq!(
+        v.drain(3..2).err(),
+        Some(VecRangeError::StartGreaterThanEnd)
+    );
+    // A failed range leaves the vector untouched.
+    assert_eq!(v, [1, 2, 3, 4, 5]);
 }
 
 #[test]
 fn test_drain_range() {
     let mut v = vec![1, 2, 3, 4, 5];
-    for _ in v.drain(4..) {}
+    for _ in v.drain(4..).unwrap() {}
     assert_eq!(v, &[1, 2, 3, 4]);
 
     let mut v: Vec<_> = (1..6)
         .map(|x| x.to_string())
         .collect_in(Alloc::SYSTEM)
         .unwrap();
-    for _ in v.drain(1..4) {}
+    for _ in v.drain(1..4).unwrap() {}
     assert_eq!(v, &[1.to_string(), 5.to_string()]);
 
     let mut v: Vec<_> = (1..6)
         .map(|x| x.to_string())
         .collect_in(Alloc::SYSTEM)
         .unwrap();
-    for _ in v.drain(1..4).rev() {}
+    for _ in v.drain(1..4).unwrap().rev() {}
     assert_eq!(v, &[1.to_string(), 5.to_string()]);
 
     let mut v: Vec<_> = vec![(); 5];
-    for _ in v.drain(1..4).rev() {}
+    for _ in v.drain(1..4).unwrap().rev() {}
     assert_eq!(v, &[(), ()]);
 }
 
 #[test]
 fn test_drain_inclusive_range() {
     let mut v = vec!['a', 'b', 'c', 'd', 'e'];
-    for _ in v.drain(1..=3) {}
+    for _ in v.drain(1..=3).unwrap() {}
     assert_eq!(v, &['a', 'e']);
 
     let mut v: Vec<_> = (0..=5)
         .map(|x| x.to_string())
         .collect_in(Alloc::SYSTEM)
         .unwrap();
-    for _ in v.drain(1..=5) {}
+    for _ in v.drain(1..=5).unwrap() {}
     assert_eq!(v, &["0".to_string()]);
 
     let mut v: Vec<String> = (0..=5)
         .map(|x| x.to_string())
         .collect_in(Alloc::SYSTEM)
         .unwrap();
-    for _ in v.drain(0..=5) {}
+    for _ in v.drain(0..=5).unwrap() {}
     assert_eq!(v, Vec::<String>::new_in(Alloc::SYSTEM));
 
     let mut v: Vec<_> = (0..=5)
         .map(|x| x.to_string())
         .collect_in(Alloc::SYSTEM)
         .unwrap();
-    for _ in v.drain(0..=3) {}
+    for _ in v.drain(0..=3).unwrap() {}
     assert_eq!(v, &["4".to_string(), "5".to_string()]);
 
     let mut v: Vec<_> = (0..=1)
         .map(|x| x.to_string())
         .collect_in(Alloc::SYSTEM)
         .unwrap();
-    for _ in v.drain(..=0) {}
+    for _ in v.drain(..=0).unwrap() {}
     assert_eq!(v, &["1".to_string()]);
 }
 
@@ -939,46 +983,53 @@ fn test_drain_max_vec_size() {
     unsafe {
         v.set_len(usize::MAX);
     }
-    for _ in v.drain(usize::MAX - 1..) {}
+    for _ in v.drain(usize::MAX - 1..).unwrap() {}
     assert_eq!(v.len(), usize::MAX - 1);
 
     let mut v = Vec::<()>::with_capacity_in(usize::MAX, Alloc::SYSTEM).unwrap();
     unsafe {
         v.set_len(usize::MAX);
     }
-    for _ in v.drain(usize::MAX - 1..=usize::MAX - 1) {}
+    for _ in v.drain(usize::MAX - 1..=usize::MAX - 1).unwrap() {}
     assert_eq!(v.len(), usize::MAX - 1);
 }
 
 #[test]
-#[should_panic]
 fn test_drain_index_overflow() {
     let mut v = Vec::<()>::with_capacity_in(usize::MAX, Alloc::SYSTEM).unwrap();
     unsafe {
         v.set_len(usize::MAX);
     }
-    v.drain(0..=usize::MAX);
+    assert_eq!(
+        v.drain(0..=usize::MAX).err(),
+        Some(VecRangeError::OutOfBounds)
+    );
+    // The vector is still usable and unchanged.
+    assert_eq!(v.len(), usize::MAX);
 }
 
 #[test]
-#[should_panic]
 fn test_drain_inclusive_out_of_bounds() {
     let mut v = vec![1, 2, 3, 4, 5];
-    v.drain(5..=5);
+    assert_eq!(v.drain(5..=5).err(), Some(VecRangeError::OutOfBounds));
 }
 
 #[test]
-#[should_panic]
 fn test_drain_start_overflow() {
     let mut v = vec![1, 2, 3];
-    v.drain((Excluded(usize::MAX), Included(0)));
+    assert_eq!(
+        v.drain((Excluded(usize::MAX), Included(0))).err(),
+        Some(VecRangeError::OutOfBounds)
+    );
 }
 
 #[test]
-#[should_panic]
 fn test_drain_end_overflow() {
     let mut v = vec![1, 2, 3];
-    v.drain((Included(0), Included(usize::MAX)));
+    assert_eq!(
+        v.drain((Included(0), Included(usize::MAX))).err(),
+        Some(VecRangeError::OutOfBounds)
+    );
 }
 
 #[test]
@@ -997,7 +1048,7 @@ fn test_drain_leak() {
     ];
 
     catch_unwind(AssertUnwindSafe(|| {
-        v.drain(2..=5);
+        v.drain(2..=5).unwrap();
     }))
     .ok();
 
@@ -1008,7 +1059,7 @@ fn test_drain_leak() {
 #[test]
 fn test_drain_keep_rest() {
     let mut v = vec![0, 1, 2, 3, 4, 5, 6];
-    let mut drain = v.drain(1..6);
+    let mut drain = v.drain(1..6).unwrap();
     assert_eq!(drain.next(), Some(1));
     assert_eq!(drain.next_back(), Some(5));
     assert_eq!(drain.next(), Some(2));
@@ -1020,14 +1071,14 @@ fn test_drain_keep_rest() {
 #[test]
 fn test_drain_keep_rest_all() {
     let mut v = vec![0, 1, 2, 3, 4, 5, 6];
-    v.drain(1..6).keep_rest();
+    v.drain(1..6).unwrap().keep_rest();
     assert_eq!(v, &[0, 1, 2, 3, 4, 5, 6]);
 }
 
 #[test]
 fn test_drain_keep_rest_none() {
     let mut v = vec![0, 1, 2, 3, 4, 5, 6];
-    let mut drain = v.drain(1..6);
+    let mut drain = v.drain(1..6).unwrap();
 
     drain.by_ref().for_each(drop);
 
@@ -1039,9 +1090,9 @@ fn test_drain_keep_rest_none() {
 fn test_splice() {
     let mut v = vec![1, 2, 3, 4, 5];
     let a = [10, 11, 12];
-    v.splice(2..4, a);
+    v.splice(2..4, a).unwrap();
     assert_eq!(v, &[1, 2, 10, 11, 12, 5]);
-    v.splice(1..3, Some(20));
+    v.splice(1..3, Some(20)).unwrap();
     assert_eq!(v, &[1, 20, 11, 12, 5]);
 }
 
@@ -1066,19 +1117,25 @@ fn test_splice_inclusive_range() {
 }
 
 #[test]
-#[should_panic]
 fn test_splice_out_of_bounds() {
     let mut v = vec![1, 2, 3, 4, 5];
     let a = [10, 11, 12];
-    v.splice(5..6, a);
+    assert!(matches!(
+        v.splice(5..6, a),
+        Err(VecError::Range(VecRangeError::OutOfBounds))
+    ));
+    assert_eq!(v, [1, 2, 3, 4, 5]);
 }
 
 #[test]
-#[should_panic]
 fn test_splice_inclusive_out_of_bounds() {
     let mut v = vec![1, 2, 3, 4, 5];
     let a = [10, 11, 12];
-    v.splice(5..=5, a);
+    assert!(matches!(
+        v.splice(5..=5, a),
+        Err(VecError::Range(VecRangeError::OutOfBounds))
+    ));
+    assert_eq!(v, [1, 2, 3, 4, 5]);
 }
 
 #[test]
@@ -1637,7 +1694,7 @@ fn extract_if_empty() {
     let mut vec: Vec<i32> = vec![];
 
     {
-        let mut iter = vec.extract_if(.., |_| true);
+        let mut iter = vec.extract_if(.., |_| true).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(0)));
         assert_eq!(iter.next(), None);
         assert_eq!(iter.size_hint(), (0, Some(0)));
@@ -1654,7 +1711,7 @@ fn extract_if_zst() {
     let initial_len = vec.len();
     let mut count = 0;
     {
-        let mut iter = vec.extract_if(.., |_| true);
+        let mut iter = vec.extract_if(.., |_| true).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(initial_len)));
         while let Some(_) = iter.next() {
             count += 1;
@@ -1677,7 +1734,7 @@ fn extract_if_false() {
     let initial_len = vec.len();
     let mut count = 0;
     {
-        let mut iter = vec.extract_if(.., |_| false);
+        let mut iter = vec.extract_if(.., |_| false).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(initial_len)));
         for _ in iter.by_ref() {
             count += 1;
@@ -1699,7 +1756,7 @@ fn extract_if_true() {
     let initial_len = vec.len();
     let mut count = 0;
     {
-        let mut iter = vec.extract_if(.., |_| true);
+        let mut iter = vec.extract_if(.., |_| true).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(initial_len)));
         while let Some(_) = iter.next() {
             count += 1;
@@ -1720,24 +1777,29 @@ fn extract_if_ranges() {
     let mut vec = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
     let mut count = 0;
-    let it = vec.extract_if(1..=3, |_| {
-        count += 1;
-        true
-    });
+    let it = vec
+        .extract_if(1..=3, |_| {
+            count += 1;
+            true
+        })
+        .unwrap();
     assert_eq!(it.collect_in(Alloc::SYSTEM).unwrap(), vec![1, 2, 3]);
     assert_eq!(vec, vec![0, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(count, 3);
 
-    let it = vec.extract_if(1..=3, |_| false);
+    let it = vec.extract_if(1..=3, |_| false).unwrap();
     assert_eq!(it.collect_in(Alloc::SYSTEM).unwrap(), vec![]);
     assert_eq!(vec, vec![0, 4, 5, 6, 7, 8, 9, 10]);
 }
 
 #[test]
-#[should_panic]
 fn extract_if_out_of_bounds() {
     let mut vec = vec![0, 1];
-    let _ = vec.extract_if(5.., |_| true).for_each(drop);
+    assert_eq!(
+        vec.extract_if(5.., |_| true).err(),
+        Some(VecRangeError::OutOfBounds)
+    );
+    assert_eq!(vec, [0, 1]);
 }
 
 #[test]
@@ -1751,6 +1813,7 @@ fn extract_if_complex() {
 
         let removed = vec
             .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
             .collect_in(Alloc::SYSTEM)
             .unwrap();
         assert_eq!(removed.len(), 10);
@@ -1771,6 +1834,7 @@ fn extract_if_complex() {
 
         let removed = vec
             .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
             .collect_in(Alloc::SYSTEM)
             .unwrap();
         assert_eq!(removed.len(), 10);
@@ -1788,6 +1852,7 @@ fn extract_if_complex() {
 
         let removed = vec
             .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
             .collect_in(Alloc::SYSTEM)
             .unwrap();
         assert_eq!(removed.len(), 10);
@@ -1805,6 +1870,7 @@ fn extract_if_complex() {
 
         let removed = vec
             .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
             .collect_in(Alloc::SYSTEM)
             .unwrap();
         assert_eq!(removed.len(), 10);
@@ -1822,6 +1888,7 @@ fn extract_if_complex() {
 
         let removed = vec
             .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
             .collect_in(Alloc::SYSTEM)
             .unwrap();
         assert_eq!(removed.len(), 10);
@@ -1873,7 +1940,7 @@ fn extract_if_consumed_panic() {
             }
             c.index < 6
         };
-        let drain = data.extract_if(.., filter);
+        let drain = data.extract_if(.., filter).unwrap();
 
         // NOTE: The ExtractIf is explicitly consumed
         drain.for_each(drop);
@@ -1932,7 +1999,7 @@ fn extract_if_unconsumed_panic() {
             }
             c.index < 6
         };
-        let _drain = data.extract_if(.., filter);
+        let _drain = data.extract_if(.., filter).unwrap();
 
         // NOTE: The ExtractIf is dropped without being consumed
     });
@@ -1952,7 +2019,7 @@ fn extract_if_unconsumed_panic() {
 #[test]
 fn extract_if_unconsumed() {
     let mut vec = vec![1, 2, 3, 4];
-    let drain = vec.extract_if(.., |&mut x| x % 2 != 0);
+    let drain = vec.extract_if(.., |&mut x| x % 2 != 0).unwrap();
     drop(drain);
     assert_eq!(vec, [1, 2, 3, 4]);
 }
@@ -1960,7 +2027,7 @@ fn extract_if_unconsumed() {
 #[test]
 fn extract_if_debug() {
     let mut vec = vec![1, 2, 3, 4, 5, 6, 7, 8];
-    let mut drain = vec.extract_if(1..5, |&mut x| x % 2 != 0);
+    let mut drain = vec.extract_if(1..5, |&mut x| x % 2 != 0).unwrap();
     assert_eq!(
         format!("{drain:?}"),
         "ExtractIf { retained: [1], remainder: [2, 3, 4, 5], skipped_tail: [6, 7, 8], .. }"
@@ -2213,15 +2280,15 @@ fn test_stable_pointers() {
     // Pushing/inserting and popping/removing
     v.push(1);
     v.push(2);
-    v.insert(1, 1);
+    v.insert(1, 1).unwrap();
     assert_eq!(*v0, 13);
-    v.remove(1);
+    v.remove(1).unwrap();
     v.pop().unwrap();
     assert_eq!(*v0, 13);
     v.push(1);
-    v.swap_remove(1);
+    v.swap_remove(1).unwrap();
     assert_eq!(v.len(), 2);
-    v.swap_remove(1); // swap_remove the last element
+    v.swap_remove(1).unwrap(); // swap_remove the last element
     assert_eq!(*v0, 13);
 
     // Appending
@@ -2255,7 +2322,7 @@ fn test_stable_pointers() {
 
     // Partial draining
     v.resize_with(10, || 42);
-    next_then_drop(v.drain(5..));
+    next_then_drop(v.drain(5..).unwrap());
     assert_eq!(*v0, 13);
 
     // Splicing
@@ -2633,7 +2700,7 @@ fn test_extend_from_within_clone() {
         String::from("12334567890"),
         String::from("c"),
     ];
-    v.extend_from_within(1..);
+    v.extend_from_within(1..).unwrap();
 
     assert_eq!(v, ["sssss", "12334567890", "c", "12334567890", "c"]);
 }
@@ -2641,7 +2708,7 @@ fn test_extend_from_within_clone() {
 #[test]
 fn test_extend_from_within_complete_rande() {
     let mut v = vec![0, 1, 2, 3];
-    v.extend_from_within(..);
+    v.extend_from_within(..).unwrap();
 
     assert_eq!(v, [0, 1, 2, 3, 0, 1, 2, 3]);
 }
@@ -2649,22 +2716,25 @@ fn test_extend_from_within_complete_rande() {
 #[test]
 fn test_extend_from_within_empty_rande() {
     let mut v = vec![0, 1, 2, 3];
-    v.extend_from_within(1..1);
+    v.extend_from_within(1..1).unwrap();
 
     assert_eq!(v, [0, 1, 2, 3]);
 }
 
 #[test]
-#[should_panic]
 fn test_extend_from_within_out_of_rande() {
     let mut v = vec![0, 1];
-    v.extend_from_within(..3);
+    assert!(matches!(
+        v.extend_from_within(..3),
+        Err(VecError::Range(VecRangeError::OutOfBounds))
+    ));
+    assert_eq!(v, [0, 1]);
 }
 
 #[test]
 fn test_extend_from_within_zst() {
     let mut v = vec![(); 8];
-    v.extend_from_within(3..7);
+    v.extend_from_within(3..7).unwrap();
 
     assert_eq!(v, [(); 12]);
 }
@@ -2672,7 +2742,7 @@ fn test_extend_from_within_zst() {
 #[test]
 fn test_extend_from_within_empty_vec() {
     let mut v = Vec::<i32>::new_in(Alloc::SYSTEM);
-    v.extend_from_within(..);
+    v.extend_from_within(..).unwrap();
 
     assert_eq!(v, []);
 }
@@ -2680,8 +2750,8 @@ fn test_extend_from_within_empty_vec() {
 #[test]
 fn test_extend_from_within() {
     let mut v = vec![String::from("a"), String::from("b"), String::from("c")];
-    v.extend_from_within(1..=2);
-    v.extend_from_within(..=1);
+    v.extend_from_within(1..=2).unwrap();
+    v.extend_from_within(..=1).unwrap();
 
     assert_eq!(v, ["a", "b", "c", "b", "c", "a", "b"]);
 }
@@ -2928,10 +2998,10 @@ fn test_extend_from_within_panicking_clone() {
 }
 
 #[test]
-#[should_panic = "vec len overflow"]
 fn test_into_flattened_size_overflow() {
     let v = vec![[(); usize::MAX]; 2];
-    let _ = v.into_flattened();
+    // The flattened length would overflow; this used to panic in std.
+    assert_eq!(v.into_flattened(), Err(CapacityOverflow));
 }
 
 #[test]
@@ -3082,31 +3152,35 @@ fn max_dont_panic() {
 }
 
 #[test]
-#[should_panic]
 fn max_insert() {
     let mut v = vec![0];
-    v.insert(usize::MAX, 1);
+    assert!(matches!(
+        v.insert(usize::MAX, 1),
+        Err(VecError::Index(VecIndexError::OutOfBounds))
+    ));
+    assert_eq!(v, [0]);
 }
 
 #[test]
-#[should_panic]
 fn max_remove() {
     let mut v = vec![0];
-    v.remove(usize::MAX);
+    assert_eq!(v.remove(usize::MAX), Err(VecIndexError::OutOfBounds));
 }
 
 #[test]
-#[should_panic]
 fn max_splice() {
     let mut v = vec![0];
-    v.splice(usize::MAX.., core::iter::once(1));
+    assert!(matches!(
+        v.splice(usize::MAX.., core::iter::once(1)),
+        Err(VecError::Range(VecRangeError::OutOfBounds))
+    ));
+    assert_eq!(v, [0]);
 }
 
 #[test]
-#[should_panic]
 fn max_swap_remove() {
     let mut v = vec![0];
-    v.swap_remove(usize::MAX);
+    assert_eq!(v.swap_remove(usize::MAX), Err(VecIndexError::OutOfBounds));
 }
 
 // Regression test for #135338

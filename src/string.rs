@@ -114,6 +114,19 @@ impl From<IndexError> for StringError {
     }
 }
 
+impl From<crate::vec::VecError> for StringError {
+    fn from(e: crate::vec::VecError) -> Self {
+        match e {
+            crate::vec::VecError::Index(_) | crate::vec::VecError::Range(_) => {
+                // `String` validates its own indices and ranges, so these
+                // variants only appear if an internal invariant is broken.
+                StringError::Index(IndexError::OutOfBounds)
+            }
+            crate::vec::VecError::Reserve(e) => StringError::Reserve(e),
+        }
+    }
+}
+
 impl fmt::Display for StringError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

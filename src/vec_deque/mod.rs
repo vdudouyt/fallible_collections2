@@ -37,6 +37,18 @@ fn is_zst<T>() -> bool {
     mem::size_of::<T>() == 0
 }
 
+/// Normalizes a `RangeBounds<usize>` against a deque length.
+///
+/// `VecDeque` has not been converted to the fallible range API yet, so this
+/// keeps the standard library's panicking behavior for `VecDeque` operations
+/// while [`crate::Vec`] itself is panic-free.
+pub(crate) fn slice_range<R: RangeBounds<usize>>(range: R, len: usize) -> Range<usize> {
+    match crate::vec::slice_range(range, len) {
+        Ok(range) => range,
+        Err(_) => panic!("range out of bounds for VecDeque"),
+    }
+}
+
 /// A double-ended queue implemented with a growable ring buffer.
 ///
 /// Constructors require an explicit allocator: use [`VecDeque::new_in`] and
@@ -823,7 +835,7 @@ impl<T> VecDeque<T> {
     where
         R: RangeBounds<usize>,
     {
-        let Range { start, end } = crate::vec::slice_range(range, self.len);
+        let Range { start, end } = slice_range(range, self.len);
 
         if start == 0 && end == self.len {
             return;
@@ -941,7 +953,7 @@ impl<T> VecDeque<T> {
     where
         R: RangeBounds<usize>,
     {
-        let Range { start, end } = crate::vec::slice_range(range, len);
+        let Range { start, end } = slice_range(range, len);
         let len = end - start;
 
         if len == 0 {
@@ -1012,7 +1024,7 @@ impl<T> VecDeque<T> {
         // Memory safety: when the Drain is first created, the source deque is
         // shortened to make sure no uninitialized or moved-from elements are
         // accessible if the Drain's destructor never runs.
-        let Range { start, end } = crate::vec::slice_range(range, self.len);
+        let Range { start, end } = slice_range(range, self.len);
         let drain_start = start;
         let drain_len = end - start;
 
@@ -1042,7 +1054,7 @@ impl<T> VecDeque<T> {
         R: RangeBounds<usize>,
         I: IntoIterator<Item = T>,
     {
-        let Range { start, end } = crate::vec::slice_range(range, self.len);
+        let Range { start, end } = slice_range(range, self.len);
         let removed = end - start;
 
         let replace_with = replace_with.into_iter();
@@ -1833,7 +1845,7 @@ impl<T> VecDeque<T> {
         R: RangeBounds<usize>,
         T: Clone,
     {
-        let range = crate::vec::slice_range(src, self.len());
+        let range = slice_range(src, self.len());
         self.reserve(range.len())?;
 
         // SAFETY:
@@ -1851,7 +1863,7 @@ impl<T> VecDeque<T> {
         R: RangeBounds<usize>,
         T: Clone,
     {
-        let range = crate::vec::slice_range(src, self.len());
+        let range = slice_range(src, self.len());
         self.reserve(range.len())?;
 
         // SAFETY:

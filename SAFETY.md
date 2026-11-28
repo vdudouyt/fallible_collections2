@@ -8,7 +8,7 @@ Loom, fuzzing, and a 32-bit target.
 
 | Configuration | Command | Result |
 |---|---|---|
-| Stable debug | `cargo test` | 1239 passed |
+| Stable debug | `cargo test` | 1241 passed |
 | Stable release | `cargo test --release` | all passed |
 | Vendored hashbrown | `cargo test --manifest-path vendor/hashbrown/Cargo.toml` | 113 tests + 275 doc-tests passed |
 | Miri, Stacked Borrows | `cargo +nightly miri test` | full suite passed, including `arc_drop_dereferenceable_race` |
@@ -46,5 +46,8 @@ Loom, fuzzing, and a 32-bit target.
   rayon/crossbeam-epoch global worker pool leaves threads running when the
   Miri process ends. They run under ASan and the normal suite. Upstream already
   marks `set.rs` and `hasher.rs` as `cfg(not(miri))`.
-- The `panic-free` API rule is not yet implemented; the crate still has the
-  documented indexing/bounds/refcount panics.
+- `Vec`/`RawVec` follow the panic-free rule: bounds, range and length-overflow
+  errors are reported through `VecError`/`IndexError`/`RangeError`/
+  `ReserveError`, and `Vec` has no `Index`/`IndexMut` impl. The remaining
+  containers have not been converted yet and still contain the documented
+  indexing/bounds/refcount panics (e.g. `VecDeque`'s range normalization).

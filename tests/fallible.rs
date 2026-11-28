@@ -184,7 +184,7 @@ fn drain_and_splice_are_usable_with_mock_allocator() {
     let mut v = Vec::new_in(MOCK);
     v.extend(0..10).unwrap();
 
-    let drained = v.drain(2..5).collect::<std::vec::Vec<_>>();
+    let drained = v.drain(2..5).unwrap().collect::<std::vec::Vec<_>>();
     assert_eq!(drained, [2, 3, 4]);
     assert_eq!(v.as_slice(), &[0, 1, 5, 6, 7, 8, 9]);
 
@@ -256,7 +256,7 @@ fn swap_remove_last_element_drops_exactly_once() {
     v.push(D(1)).unwrap();
     v.push(D(2)).unwrap();
 
-    let removed = v.swap_remove(1);
+    let removed = v.swap_remove(1).unwrap();
     assert_eq!(removed.0, 2);
     drop(removed);
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);

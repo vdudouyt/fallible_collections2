@@ -4,6 +4,15 @@
 //! `Layout`s. This port uses the size-only [`Alloc`] API instead, and adds an
 //! over-alignment path for types whose alignment exceeds C `malloc`'s
 //! guaranteed alignment (`max_align_t`).
+//!
+//! # Panic-freedom
+//!
+//! Every fallible condition (capacity overflow, allocation failure) is reported
+//! through [`ReserveError`]. The `debug_assert!`s in this module encode
+//! preconditions that are either guaranteed by construction (such as
+//! `new_cap > self.cap` in `grow_to`) or by the `# Safety` contract of a
+//! private/`unsafe` helper; they cannot be reached from the crate's safe API,
+//! and they compile away in release builds.
 
 use core::cmp;
 use core::ffi::c_void;

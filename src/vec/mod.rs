@@ -3,15 +3,29 @@
 //! The algorithms and unsafe invariants follow the standard library. The
 //! generic allocator parameter is replaced by a concrete, size-only [`Alloc`],
 //! and every operation that can allocate returns [`ReserveError`].
+//!
+//! The API is also panic-free: operations that the standard library panics on
+//! (out-of-bounds indices, invalid ranges, length overflow) return an error
+//! instead. See [`VecError`], [`IndexError`] and [`RangeError`].
+//!
+//! # Indexing
+//!
+//! [`Vec`] does not implement [`Index`](core::ops::Index) or
+//! [`IndexMut`](core::ops::IndexMut) itself, so `v[i]` is not part of this
+//! type's panic-free API. It still derefs to `[T]`, and the prelude's indexing
+//! syntax therefore resolves to the *slice* implementations, which belong to
+//! `core` and panic on out-of-bounds indices. Use [`Vec::get`],
+//! [`Vec::get_mut`] and [`Vec::as_slice`] (all inherited from `[T]` or
+//! inherent) when an index may be invalid.
 
 use core::borrow::{Borrow, BorrowMut};
 use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::mem::{self, ManuallyDrop, MaybeUninit};
-use core::ops::{Bound, Deref, DerefMut, Index, IndexMut, Range, RangeBounds};
+use core::ops::{Bound, Deref, DerefMut, Range, RangeBounds};
 use core::ptr::{self, NonNull};
-use core::slice::{self, SliceIndex};
+use core::slice;
 
 use crate::alloc::Alloc;
 use crate::boxed::Box;
@@ -30,36 +44,130 @@ pub use into_iter::{ChunkError, IntoIter};
 pub use peek_mut::PeekMut;
 pub use splice::Splice;
 
-/// Normalize a `RangeBounds<usize>` against a slice length, with the same
-/// panics as `slice::range`.
-pub(crate) fn slice_range<R: RangeBounds<usize>>(range: R, len: usize) -> Range<usize> {
+/// Error returned when an index is out of bounds for a [`Vec`] operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexError {
+    /// The index is greater than or equal to the length (or, for
+    /// [`Vec::insert`], strictly greater than the length).
+    OutOfBounds,
+}
+
+impl fmt::Display for IndexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IndexError::OutOfBounds => f.write_str("index out of bounds"),
+        }
+    }
+}
+
+impl core::error::Error for IndexError {}
+
+/// Error returned when a range is not valid for a [`Vec`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeError {
+    /// The range's start bound is greater than its end bound.
+    StartGreaterThanEnd,
+    /// The range is out of bounds: a bound exceeds the length, or an inclusive
+    /// bound is `usize::MAX` and would overflow when converted to an exclusive
+    /// one.
+    OutOfBounds,
+}
+
+impl fmt::Display for RangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RangeError::StartGreaterThanEnd => f.write_str("range start is greater than range end"),
+            RangeError::OutOfBounds => f.write_str("range out of bounds"),
+        }
+    }
+}
+
+impl core::error::Error for RangeError {}
+
+/// Combined error for [`Vec`] operations that validate an index or a range and
+/// may also need to allocate.
+///
+/// Allocation failures are always reported as [`VecError::Reserve`] holding the
+/// underlying [`ReserveError`]; [`VecError::reserve_error`] extracts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VecError {
+    /// The supplied index was out of bounds.
+    Index(IndexError),
+    /// The supplied range was not valid for the vector's length.
+    Range(RangeError),
+    /// The allocator could not provide memory.
+    Reserve(ReserveError),
+}
+
+impl VecError {
+    /// Returns the underlying allocation error, if this failure was caused by
+    /// allocation.
+    #[inline]
+    pub const fn reserve_error(&self) -> Option<ReserveError> {
+        match self {
+            VecError::Reserve(error) => Some(*error),
+            VecError::Index(_) | VecError::Range(_) => None,
+        }
+    }
+}
+
+impl From<IndexError> for VecError {
+    fn from(error: IndexError) -> Self {
+        VecError::Index(error)
+    }
+}
+
+impl From<RangeError> for VecError {
+    fn from(error: RangeError) -> Self {
+        VecError::Range(error)
+    }
+}
+
+impl From<ReserveError> for VecError {
+    fn from(error: ReserveError) -> Self {
+        VecError::Reserve(error)
+    }
+}
+
+impl fmt::Display for VecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VecError::Index(error) => fmt::Display::fmt(error, f),
+            VecError::Range(error) => fmt::Display::fmt(error, f),
+            VecError::Reserve(error) => fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl core::error::Error for VecError {}
+
+/// Normalize a `RangeBounds<usize>` against a slice length.
+///
+/// Returns [`RangeError`] where `core::slice::range` would panic, so that no
+/// range check in this module can panic.
+pub(crate) fn slice_range<R: RangeBounds<usize>>(
+    range: R,
+    len: usize,
+) -> Result<Range<usize>, RangeError> {
     let start = match range.start_bound() {
         Bound::Included(&n) => n,
-        Bound::Excluded(&n) => n
-            .checked_add(1)
-            .expect("attempted to index slice from after maximum usize"),
+        // An exclusive start of `usize::MAX` cannot be represented.
+        Bound::Excluded(&n) => n.checked_add(1).ok_or(RangeError::OutOfBounds)?,
         Bound::Unbounded => 0,
     };
     let end = match range.end_bound() {
-        Bound::Included(&n) => n
-            .checked_add(1)
-            .expect("attempted to index slice up to maximum usize"),
+        // An inclusive end of `usize::MAX` cannot be represented.
+        Bound::Included(&n) => n.checked_add(1).ok_or(RangeError::OutOfBounds)?,
         Bound::Excluded(&n) => n,
         Bound::Unbounded => len,
     };
-    assert!(
-        start <= end,
-        "slice index starts at {} but ends at {}",
-        start,
-        end
-    );
-    assert!(
-        end <= len,
-        "range end index {} out of range for slice of length {}",
-        end,
-        len
-    );
-    Range { start, end }
+    if start > len || end > len {
+        return Err(RangeError::OutOfBounds);
+    }
+    if start > end {
+        return Err(RangeError::StartGreaterThanEnd);
+    }
+    Ok(Range { start, end })
 }
 
 /// A contiguous growable array type with heap-allocated contents.
@@ -67,6 +175,13 @@ pub(crate) fn slice_range<R: RangeBounds<usize>>(range: R, len: usize) -> Range<
 /// Constructors require an explicit allocator: use [`Vec::new_in`],
 /// [`Vec::with_capacity_in`], and friends. All allocating methods are fallible
 /// and return [`ReserveError`] on failure.
+///
+/// # Panics
+///
+/// The inherent API of this type is panic-free. `Vec` derefs to `[T]`, so
+/// indexing syntax (`v[i]`, `&v[a..b]`) still resolves to `core`'s slice
+/// `Index` implementations, which panic on invalid indices; prefer `get`,
+/// `get_mut` and `as_slice` when an index or range may be invalid.
 pub struct Vec<T> {
     buf: RawVec<T>,
     len: usize,
@@ -200,6 +315,9 @@ impl<T> Vec<T> {
     /// at `len..new_len` must be initialized.
     #[inline]
     pub unsafe fn set_len(&mut self, new_len: usize) {
+        // Debug-only check of the caller's `# Safety` obligation. This is not a
+        // panic on any safe input: every safe caller in this crate proves the
+        // bound before calling `set_len`.
         debug_assert!(new_len <= self.capacity());
         self.len = new_len;
     }
@@ -312,18 +430,21 @@ impl<T> Vec<T> {
 
     /// Inserts an element at position `index`, shifting all elements after it
     /// to the right.
-    pub fn insert(&mut self, index: usize, element: T) -> Result<(), ReserveError> {
-        assert!(
-            index <= self.len,
-            "insertion index (is {}) should be <= len (is {})",
-            index,
-            self.len
-        );
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VecError::Index`] if `index > len`, and [`VecError::Reserve`]
+    /// if the vector must grow and the allocator fails.
+    pub fn insert(&mut self, index: usize, element: T) -> Result<(), VecError> {
+        let len = self.len;
+        if index > len {
+            return Err(IndexError::OutOfBounds.into());
+        }
         self.reserve(1)?;
         // SAFETY: `index <= len` and we have room for one more element.
         unsafe {
             let p = self.as_mut_ptr().add(index);
-            ptr::copy(p, p.add(1), self.len - index);
+            ptr::copy(p, p.add(1), len - index);
             ptr::write(p, element);
             self.len += 1;
         }
@@ -332,22 +453,14 @@ impl<T> Vec<T> {
 
     /// Removes and returns the element at position `index`, shifting all
     /// elements after it to the left.
-    pub fn remove(&mut self, index: usize) -> T {
-        match self.try_remove(index) {
-            Some(element) => element,
-            None => panic!(
-                "removal index (is {}) should be < len (is {})",
-                index, self.len
-            ),
-        }
-    }
-
-    /// Removes and returns the element at position `index`, or `None` if it
-    /// does not exist.
-    pub fn try_remove(&mut self, index: usize) -> Option<T> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IndexError::OutOfBounds`] if `index >= len`.
+    pub fn remove(&mut self, index: usize) -> Result<T, IndexError> {
         let len = self.len;
         if index >= len {
-            return None;
+            return Err(IndexError::OutOfBounds);
         }
         // SAFETY: `index < len`.
         unsafe {
@@ -358,20 +471,21 @@ impl<T> Vec<T> {
                 ptr::copy(p.add(1), p, len - index - 1);
             }
             self.set_len(len - 1);
-            Some(ret)
+            Ok(ret)
         }
     }
 
     /// Removes an element from the vector and returns it.
     ///
     /// The removed element is replaced by the last element.
-    pub fn swap_remove(&mut self, index: usize) -> T {
-        assert!(
-            index < self.len,
-            "swap_remove index (is {}) should be < len (is {})",
-            index,
-            self.len
-        );
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IndexError::OutOfBounds`] if `index >= len`.
+    pub fn swap_remove(&mut self, index: usize) -> Result<T, IndexError> {
+        if index >= self.len {
+            return Err(IndexError::OutOfBounds);
+        }
         // SAFETY: `index < len`. `ptr::copy` handles the case where `index` is
         // the last element (copying a location onto itself).
         unsafe {
@@ -382,7 +496,7 @@ impl<T> Vec<T> {
                 1,
             );
             self.len -= 1;
-            value
+            Ok(value)
         }
     }
 
@@ -470,12 +584,18 @@ impl<T> Vec<T> {
     }
 
     /// Clones and appends a range of elements from within the vector.
-    pub fn extend_from_within<R>(&mut self, src: R) -> Result<(), ReserveError>
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VecError::Range`] if `src` is not a valid range for the
+    /// current length, and [`VecError::Reserve`] if the vector must grow and
+    /// the allocator fails.
+    pub fn extend_from_within<R>(&mut self, src: R) -> Result<(), VecError>
     where
         R: RangeBounds<usize>,
         T: Clone,
     {
-        let range = slice_range(src, self.len);
+        let range = slice_range(src, self.len)?;
         self.reserve(range.len())?;
         // SAFETY: the source range is in bounds; we increment `len` as each
         // element becomes initialized so a panic in `clone` leaves the vector
@@ -504,13 +624,15 @@ impl<T> Vec<T> {
     }
 
     /// Splits the collection into two at the given index.
-    pub fn split_off(&mut self, at: usize) -> Result<Self, ReserveError> {
-        assert!(
-            at <= self.len,
-            "`at` split index (is {}) should be <= len (is {})",
-            at,
-            self.len
-        );
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VecError::Index`] if `at > len`, and [`VecError::Reserve`] if
+    /// the new vector's allocation fails.
+    pub fn split_off(&mut self, at: usize) -> Result<Self, VecError> {
+        if at > self.len {
+            return Err(IndexError::OutOfBounds.into());
+        }
         let other_len = self.len - at;
         let mut other = Self::with_capacity_in(other_len, self.buf.allocator())?;
         // SAFETY: `at <= len`, and `other` has room for `other_len`.
@@ -524,15 +646,32 @@ impl<T> Vec<T> {
 
     /// Removes the subslice indicated by the given range and returns a
     /// double-ended iterator over it.
-    pub fn drain<R>(&mut self, range: R) -> Drain<'_, T>
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError`] if `range` is not a valid range for the current
+    /// length.
+    pub fn drain<R>(&mut self, range: R) -> Result<Drain<'_, T>, RangeError>
     where
         R: RangeBounds<usize>,
     {
         let len = self.len();
-        let Range { start, end } = slice_range(range, len);
+        let Range { start, end } = slice_range(range, len)?;
+        // SAFETY: the range was just checked against `len`.
+        Ok(unsafe { self.drain_unchecked(start, end) })
+    }
 
-        // SAFETY: the range is in bounds. Shorten the vector first so that a
-        // leaked `Drain` cannot expose moved-out elements.
+    /// Removes `start..end` and returns an iterator over it.
+    ///
+    /// # Safety
+    ///
+    /// `start <= end <= self.len()` must hold.
+    pub(crate) unsafe fn drain_unchecked(&mut self, start: usize, end: usize) -> Drain<'_, T> {
+        let len = self.len();
+        debug_assert!(start <= end && end <= len);
+        // SAFETY: the caller guarantees the range is in bounds. Shorten the
+        // vector first so that a leaked `Drain` cannot expose moved-out
+        // elements.
         unsafe {
             self.set_len(start);
             let range_slice = slice::from_raw_parts(self.as_ptr().add(start), end - start);
@@ -780,16 +919,22 @@ impl<T> Vec<T> {
     /// lower hint when there is no upper bound). If the iterator yields more
     /// than promised and the vector cannot grow while the guard is dropped, the
     /// remaining replacement elements are dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VecError::Range`] if `range` is not valid for the current
+    /// length, and [`VecError::Reserve`] if the reservation fails.
     pub fn splice<R, I>(
         &mut self,
         range: R,
         replace_with: I,
-    ) -> Result<Splice<'_, I::IntoIter>, ReserveError>
+    ) -> Result<Splice<'_, I::IntoIter>, VecError>
     where
         R: RangeBounds<usize>,
         I: IntoIterator<Item = T>,
     {
-        let Range { start, end } = slice_range(range, self.len);
+        let len = self.len;
+        let Range { start, end } = slice_range(range, len)?;
         let removed = end - start;
 
         let replace_with = replace_with.into_iter();
@@ -798,14 +943,24 @@ impl<T> Vec<T> {
         self.reserve(upper.unwrap_or(lower).saturating_sub(removed))?;
 
         Ok(Splice {
-            drain: self.drain(start..end),
+            // SAFETY: `start..end` was checked against `len` above.
+            drain: unsafe { self.drain_unchecked(start, end) },
             replace_with,
         })
     }
 
     /// Creates an iterator that removes every element in the given range for
     /// which the predicate returns `true`.
-    pub fn extract_if<F, R>(&mut self, range: R, filter: F) -> ExtractIf<'_, T, F>
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError`] if `range` is not a valid range for the current
+    /// length.
+    pub fn extract_if<F, R>(
+        &mut self,
+        range: R,
+        filter: F,
+    ) -> Result<ExtractIf<'_, T, F>, RangeError>
     where
         F: FnMut(&mut T) -> bool,
         R: RangeBounds<usize>,
@@ -903,17 +1058,30 @@ impl<T> Vec<T> {
 
 impl<T, const N: usize> Vec<[T; N]> {
     /// Flattens a `Vec<[T; N]>` into a `Vec<T>`.
-    pub fn into_flattened(self) -> Vec<T> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReserveError::CapacityOverflow`] if the flattened length or
+    /// capacity cannot be represented. The original elements are dropped and
+    /// the allocation is released in that case.
+    pub fn into_flattened(self) -> Result<Vec<T>, ReserveError> {
         let (ptr, len, cap, alloc) = self.into_raw_parts_in();
-        let (new_len, new_cap) = if core::mem::size_of::<T>() == 0 {
-            (len.checked_mul(N).expect("vec len overflow"), usize::MAX)
-        } else {
-            // SAFETY: the existing allocation already fits `cap * N` elements.
-            unsafe { (len.unchecked_mul(N), cap.unchecked_mul(N)) }
+        // The allocation holds `cap * N` elements of `T`; the flat length is
+        // `len * N`. Both products can be made to overflow by padding the
+        // vector with zero-sized elements, which used to panic.
+        let (new_len, new_cap) = match (len.checked_mul(N), cap.checked_mul(N)) {
+            (Some(new_len), Some(new_cap)) => (new_len, new_cap),
+            _ => {
+                // SAFETY: these are exactly the raw parts that `self` produced,
+                // so rebuilding the vector takes ownership of the allocation
+                // and drops the elements exactly once.
+                drop(unsafe { Vec::<[T; N]>::from_raw_parts_in(ptr, len, cap, alloc) });
+                return Err(ReserveError::CapacityOverflow);
+            }
         };
         // SAFETY: `ptr` was allocated by `alloc` for `cap * size_of::<[T; N]>()`
         // bytes, which equals `new_cap * size_of::<T>()`.
-        unsafe { Vec::<T>::from_raw_parts_in(ptr.cast(), new_len, new_cap, alloc) }
+        Ok(unsafe { Vec::<T>::from_raw_parts_in(ptr.cast(), new_len, new_cap, alloc) })
     }
 }
 
@@ -930,8 +1098,17 @@ impl<T> Drop for Vec<T> {
 }
 
 ////////////////////////////////////////////////////////////////////////////
-// Deref / Index / AsRef / Borrow
+// Deref / AsRef / Borrow
 ////////////////////////////////////////////////////////////////////////////
+
+// NOTE: `Vec` deliberately does not implement `Index`/`IndexMut`. Those impls
+// in the standard library panic on out-of-bounds indices, and this port is
+// panic-free: use `get`, `get_mut`, `as_slice` or `as_mut_slice` instead.
+//
+// `Deref` to `[T]` is kept because it is a plain, non-panicking conversion.
+// It does mean that `v[i]` still compiles: the expression resolves to the
+// `core` slice indexing impl, which panics inside `core::slice`, not in this
+// crate's code. That is a slice operation on `[T]`, not a `Vec` operation.
 
 impl<T> Deref for Vec<T> {
     type Target = [T];
@@ -946,22 +1123,6 @@ impl<T> DerefMut for Vec<T> {
     #[inline]
     fn deref_mut(&mut self) -> &mut [T] {
         self.as_mut_slice()
-    }
-}
-
-impl<T, I: SliceIndex<[T]>> Index<I> for Vec<T> {
-    type Output = I::Output;
-
-    #[inline]
-    fn index(&self, index: I) -> &Self::Output {
-        Index::index(self.as_slice(), index)
-    }
-}
-
-impl<T, I: SliceIndex<[T]>> IndexMut<I> for Vec<T> {
-    #[inline]
-    fn index_mut(&mut self, index: I) -> &mut Self::Output {
-        IndexMut::index_mut(self.as_mut_slice(), index)
     }
 }
 

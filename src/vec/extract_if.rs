@@ -2,7 +2,7 @@ use core::fmt;
 use core::ops::{Range, RangeBounds};
 use core::{ptr, slice};
 
-use super::{Vec, slice_range};
+use super::{RangeError, Vec, slice_range};
 
 /// An iterator which uses a closure to determine if an element should be
 /// removed.
@@ -20,23 +20,27 @@ pub struct ExtractIf<'a, T, F> {
 }
 
 impl<'a, T, F> ExtractIf<'a, T, F> {
-    pub(super) fn new<R: RangeBounds<usize>>(vec: &'a mut Vec<T>, pred: F, range: R) -> Self {
+    pub(super) fn new<R: RangeBounds<usize>>(
+        vec: &'a mut Vec<T>,
+        pred: F,
+        range: R,
+    ) -> Result<Self, RangeError> {
         let old_len = vec.len();
-        let Range { start, end } = slice_range(range, old_len);
+        let Range { start, end } = slice_range(range, old_len)?;
 
         // Guard against the vec getting leaked (leak amplification).
         // SAFETY: `start..end` is a valid range within the vector.
         unsafe {
             vec.set_len(0);
         }
-        ExtractIf {
+        Ok(ExtractIf {
             vec,
             idx: start,
             del: 0,
             end,
             old_len,
             pred,
-        }
+        })
     }
 
     /// Returns a reference to the underlying allocator.

@@ -33,11 +33,15 @@ impl Ord for Evil {
 }
 
 #[test]
-#[should_panic = "Evil::eq is evil"]
+#[cfg_attr(not(panic = "unwind"), ignore = "test requires unwinding support")]
 fn evil_eq_works() {
+    // Equal-length vectors compare their elements; `Evil::eq` panics, and the
+    // panic is the test's own (not a `Vec` API panic), so catch it rather than
+    // asserting with `#[should_panic]`.
     let v1 = FVec::from_array_in([Evil], Alloc::SYSTEM).unwrap();
     let v2 = FVec::from_array_in([Evil], Alloc::SYSTEM).unwrap();
-    _ = v1 == v2;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| v1 == v2));
+    assert!(result.is_err());
 }
 
 #[test]

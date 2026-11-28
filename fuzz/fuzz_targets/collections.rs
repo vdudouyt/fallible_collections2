@@ -88,7 +88,7 @@ fuzz_target!(|data: &[u8]| {
                 if !vec.is_empty() {
                     let start = (arg as usize) % (vec.len() + 1);
                     let end = start + ((val as usize) % (vec.len() - start + 1));
-                    let drained = vec.drain(start..end).count();
+                    let drained = vec.drain(start..end).unwrap().count();
                     assert_eq!(drained, end - start);
                 }
                 if !deque.is_empty() {

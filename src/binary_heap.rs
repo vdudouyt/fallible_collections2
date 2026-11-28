@@ -346,8 +346,10 @@ impl<T> BinaryHeap<T> {
     /// fully consumed, it drops the remaining elements in arbitrary order.
     #[inline]
     pub fn drain(&mut self) -> Drain<'_, T> {
+        let len = self.data.len();
+        // SAFETY: the full range `0..len` is always valid.
         Drain {
-            iter: self.data.drain(..),
+            iter: unsafe { self.data.drain_unchecked(0, len) },
         }
     }
 
