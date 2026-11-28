@@ -13,10 +13,12 @@ pub mod arc;
 pub mod boxed;
 mod btree;
 pub mod c_string;
+pub mod ffi;
 mod hash;
 pub mod hash_map;
 pub mod hash_set;
 pub mod linked_list;
+pub mod path;
 mod raw_vec;
 mod rc;
 mod string;
@@ -34,9 +36,14 @@ pub use c_string::{
     CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, FromVecWithNulError, NewError,
     NulError,
 };
+pub use ffi::{OsStr, OsString};
 pub use hash_map::{DefaultHasher, HashMap, RandomState};
 pub use hash_set::HashSet;
 pub use linked_list::{LinkedList, ListError};
+pub use path::{
+    Ancestors, Component, Components, Display as PathDisplay, Iter as PathIter, NormalizeError,
+    Path, PathBuf, PathError, Prefix, PrefixComponent, StripPrefixError,
+};
 pub use raw_vec::ReserveError;
 pub use rc::{Rc, Weak};
 pub use string::{
