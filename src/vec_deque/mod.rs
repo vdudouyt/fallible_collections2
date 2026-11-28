@@ -4,13 +4,24 @@
 //! library. The generic allocator parameter is replaced by the concrete,
 //! size-only [`Alloc`], and every operation that can allocate returns
 //! [`ReserveError`].
+//!
+//! Unlike the standard library, no safe operation panics:
+//!
+//! * Indexed operations take `usize`s and return [`IndexError`] (or `None`)
+//!   instead of panicking on out-of-bounds indices.
+//! * Range-based operations return [`RangeError`] instead of panicking on an
+//!   invalid range.
+//! * Operations that both index/range and allocate return [`Error`], which
+//!   combines those possibilities with [`ReserveError`].
+//! * The panicking `Index`/`IndexMut` trait impls are not provided; use
+//!   [`VecDeque::get`], [`VecDeque::get_mut`], or [`VecDeque::as_slices`].
 
 use core::cmp::{self, Ordering};
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::iter::{repeat_n, repeat_with};
 use core::mem::{self, ManuallyDrop};
-use core::ops::{Index, IndexMut, Range, RangeBounds};
+use core::ops::{Bound, Range, RangeBounds};
 use core::ptr;
 use core::slice;
 
@@ -37,16 +48,114 @@ fn is_zst<T>() -> bool {
     mem::size_of::<T>() == 0
 }
 
-/// Normalizes a `RangeBounds<usize>` against a deque length.
-///
-/// `VecDeque` has not been converted to the fallible range API yet, so this
-/// keeps the standard library's panicking behavior for `VecDeque` operations
-/// while [`crate::Vec`] itself is panic-free.
-pub(crate) fn slice_range<R: RangeBounds<usize>>(range: R, len: usize) -> Range<usize> {
-    match crate::vec::slice_range(range, len) {
-        Ok(range) => range,
-        Err(_) => panic!("range out of bounds for VecDeque"),
+/// Error returned when an index is out of bounds for a deque operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexError {
+    /// The index is not a valid position for the operation.
+    ///
+    /// For read/swap/remove-like operations this means `index >= len`; for
+    /// insertion and splitting it means `index > len`.
+    OutOfBounds,
+}
+
+impl fmt::Display for IndexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IndexError::OutOfBounds => f.write_str("index out of bounds"),
+        }
     }
+}
+
+impl core::error::Error for IndexError {}
+
+/// Error returned when a range is invalid for a deque operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeError {
+    /// The range's start bound is strictly greater than its end bound.
+    StartGreaterThanEnd,
+    /// The range's end bound is greater than the deque length.
+    EndOutOfBounds,
+    /// A range bound could not be represented as a `usize` index (for example
+    /// `Excluded(usize::MAX)` as a start bound).
+    Overflow,
+}
+
+impl fmt::Display for RangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RangeError::StartGreaterThanEnd => f.write_str("range start is greater than range end"),
+            RangeError::EndOutOfBounds => f.write_str("range end is out of bounds"),
+            RangeError::Overflow => f.write_str("range bound overflowed `usize`"),
+        }
+    }
+}
+
+impl core::error::Error for RangeError {}
+
+/// Error returned by deque operations that may fail because of an invalid
+/// index, an invalid range, or an allocation failure.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// An index was out of bounds.
+    Index(IndexError),
+    /// A range was invalid.
+    Range(RangeError),
+    /// The allocator could not provide the requested memory.
+    Reserve(ReserveError),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Index(err) => err.fmt(f),
+            Error::Range(err) => err.fmt(f),
+            Error::Reserve(err) => err.fmt(f),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
+impl From<IndexError> for Error {
+    fn from(err: IndexError) -> Self {
+        Error::Index(err)
+    }
+}
+
+impl From<RangeError> for Error {
+    fn from(err: RangeError) -> Self {
+        Error::Range(err)
+    }
+}
+
+impl From<ReserveError> for Error {
+    fn from(err: ReserveError) -> Self {
+        Error::Reserve(err)
+    }
+}
+
+/// Normalizes a `RangeBounds<usize>` against a deque length without panicking.
+fn checked_slice_range<R: RangeBounds<usize>>(
+    range: R,
+    len: usize,
+) -> Result<Range<usize>, RangeError> {
+    let start = match range.start_bound() {
+        Bound::Included(&n) => n,
+        Bound::Excluded(&n) => n.checked_add(1).ok_or(RangeError::Overflow)?,
+        Bound::Unbounded => 0,
+    };
+    let end = match range.end_bound() {
+        Bound::Included(&n) => n.checked_add(1).ok_or(RangeError::Overflow)?,
+        Bound::Excluded(&n) => n,
+        Bound::Unbounded => len,
+    };
+    if start > end {
+        return Err(RangeError::StartGreaterThanEnd);
+    }
+    if end > len {
+        return Err(RangeError::EndOutOfBounds);
+    }
+    Ok(start..end)
 }
 
 /// A double-ended queue implemented with a growable ring buffer.
@@ -141,7 +250,7 @@ impl<T> VecDeque<T> {
         unsafe {
             VecDeque {
                 head: WrappedIndex::from_arbitrary_number(initialized.start),
-                len: initialized.end.unchecked_sub(initialized.start),
+                len: initialized.end - initialized.start,
                 buf: RawVec::from_raw_parts_in(ptr, capacity, alloc),
             }
         }
@@ -551,12 +660,19 @@ impl<T> VecDeque<T> {
 
     /// Creates an iterator which uses a closure to determine if an element in
     /// the range should be removed.
-    pub fn extract_if<F, R>(&mut self, range: R, filter: F) -> ExtractIf<'_, T, F>
+    ///
+    /// Returns [`RangeError`] if the range is invalid for this deque.
+    pub fn extract_if<F, R>(
+        &mut self,
+        range: R,
+        filter: F,
+    ) -> Result<ExtractIf<'_, T, F>, RangeError>
     where
         F: FnMut(&mut T) -> bool,
         R: RangeBounds<usize>,
     {
-        ExtractIf::new(self, filter, range)
+        let range = checked_slice_range(range, self.len)?;
+        Ok(ExtractIf::new(self, filter, range))
     }
 
     ////////////////////////////////////////////////////////////////////////
@@ -566,9 +682,8 @@ impl<T> VecDeque<T> {
     /// Provides a reference to the element at the given index.
     pub fn get(&self, index: usize) -> Option<&T> {
         if index < self.len {
-            let idx = self.to_wrapped_index(index);
-            // SAFETY: `idx` is in bounds and the element is initialized.
-            unsafe { Some(&*self.ptr().add(idx.as_index())) }
+            // SAFETY: `index` is in bounds and the element is initialized.
+            unsafe { Some(self.get_unchecked(index)) }
         } else {
             None
         }
@@ -577,22 +692,50 @@ impl<T> VecDeque<T> {
     /// Provides a mutable reference to the element at the given index.
     pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
         if index < self.len {
-            let idx = self.to_wrapped_index(index);
-            // SAFETY: `idx` is in bounds and the element is initialized.
-            unsafe { Some(&mut *self.ptr().add(idx.as_index())) }
+            // SAFETY: `index` is in bounds and the element is initialized.
+            unsafe { Some(self.get_unchecked_mut(index)) }
         } else {
             None
         }
     }
 
+    /// # Safety
+    ///
+    /// `index` must be less than `self.len()`.
+    #[inline]
+    unsafe fn get_unchecked(&self, index: usize) -> &T {
+        let idx = self.to_wrapped_index(index);
+        // SAFETY: guaranteed by the caller.
+        unsafe { &*self.ptr().add(idx.as_index()) }
+    }
+
+    /// # Safety
+    ///
+    /// `index` must be less than `self.len()`.
+    #[inline]
+    unsafe fn get_unchecked_mut(&mut self, index: usize) -> &mut T {
+        let idx = self.to_wrapped_index(index);
+        // SAFETY: guaranteed by the caller.
+        unsafe { &mut *self.ptr().add(idx.as_index()) }
+    }
+
     /// Swaps elements at indices `i` and `j`.
     ///
-    /// # Panics
+    /// Returns [`IndexError::OutOfBounds`] if either index is out of bounds.
+    pub fn swap(&mut self, i: usize, j: usize) -> Result<(), IndexError> {
+        if i < self.len() && j < self.len() {
+            self.swap_unchecked(i, j);
+            Ok(())
+        } else {
+            Err(IndexError::OutOfBounds)
+        }
+    }
+
+    /// # Safety
     ///
-    /// Panics if either index is out of bounds.
-    pub fn swap(&mut self, i: usize, j: usize) {
-        assert!(i < self.len());
-        assert!(j < self.len());
+    /// `i` and `j` must be less than `self.len()`.
+    #[inline]
+    fn swap_unchecked(&mut self, i: usize, j: usize) {
         let ri = self.to_wrapped_index(i);
         let rj = self.to_wrapped_index(j);
         // SAFETY: both indices are in bounds.
@@ -827,27 +970,24 @@ impl<T> VecDeque<T> {
 
     /// Shortens the deque to the elements within `range`, dropping the rest.
     ///
-    /// # Panics
-    ///
-    /// Panics if the starting point is greater than the end point or if the
-    /// end point is greater than the length of the deque.
-    pub fn truncate_to_range<R>(&mut self, range: R)
+    /// Returns [`RangeError`] if the range is invalid.
+    pub fn truncate_to_range<R>(&mut self, range: R) -> Result<(), RangeError>
     where
         R: RangeBounds<usize>,
     {
-        let Range { start, end } = slice_range(range, self.len);
+        let Range { start, end } = checked_slice_range(range, self.len)?;
 
         if start == 0 && end == self.len {
-            return;
+            return Ok(());
         } else if start == end {
             self.clear();
-            return;
+            return Ok(());
         } else if start == 0 {
             self.truncate(end);
-            return;
+            return Ok(());
         } else if end == self.len {
             self.retain_back(self.len - start);
-            return;
+            return Ok(());
         }
 
         // Both the dropped prefix and the dropped suffix are non-empty. Plan up
@@ -890,6 +1030,8 @@ impl<T> VecDeque<T> {
                 }
             }
         }
+
+        Ok(())
     }
 
     /// Returns a reference to the underlying allocator.
@@ -914,7 +1056,7 @@ impl<T> VecDeque<T> {
     /// deque.
     #[inline]
     pub fn as_slices(&self) -> (&[T], &[T]) {
-        let (a_range, b_range) = self.slice_ranges(.., self.len);
+        let (a_range, b_range) = self.slice_ranges(0..self.len);
         // SAFETY: `slice_ranges` always returns valid ranges into the physical
         // buffer.
         unsafe { (&*self.buffer_range(a_range), &*self.buffer_range(b_range)) }
@@ -924,7 +1066,7 @@ impl<T> VecDeque<T> {
     /// of the deque.
     #[inline]
     pub fn as_mut_slices(&mut self) -> (&mut [T], &mut [T]) {
-        let (a_range, b_range) = self.slice_ranges(.., self.len);
+        let (a_range, b_range) = self.slice_ranges(0..self.len);
         // SAFETY: `slice_ranges` always returns valid, disjoint ranges into the
         // physical buffer.
         unsafe {
@@ -949,11 +1091,12 @@ impl<T> VecDeque<T> {
 
     /// Given a range into the logical buffer of the deque, returns two ranges
     /// into the physical buffer that correspond to it.
-    fn slice_ranges<R>(&self, range: R, len: usize) -> (Range<usize>, Range<usize>)
-    where
-        R: RangeBounds<usize>,
-    {
-        let Range { start, end } = slice_range(range, len);
+    ///
+    /// The caller must pass a range that has already been validated against
+    /// `self.len()`. `range` must satisfy `start <= end`;
+    /// `slice_ranges` does not panic.
+    fn slice_ranges(&self, range: Range<usize>) -> (Range<usize>, Range<usize>) {
+        let Range { start, end } = range;
         let len = end - start;
 
         if len == 0 {
@@ -973,63 +1116,55 @@ impl<T> VecDeque<T> {
 
     /// Creates an iterator that covers the specified range in the deque.
     ///
-    /// # Panics
-    ///
-    /// Panics if the range has `start_bound > end_bound`, or, if the range is
-    /// bounded on either end and past the length of the deque.
+    /// Returns [`RangeError`] if the range is invalid for this deque.
     #[inline]
-    pub fn range<R>(&self, range: R) -> Iter<'_, T>
+    pub fn range<R>(&self, range: R) -> Result<Iter<'_, T>, RangeError>
     where
         R: RangeBounds<usize>,
     {
-        let (a_range, b_range) = self.slice_ranges(range, self.len);
+        let range = checked_slice_range(range, self.len)?;
+        let (a_range, b_range) = self.slice_ranges(range);
         // SAFETY: the ranges are valid ranges into the physical buffer.
         let a = unsafe { &*self.buffer_range(a_range) };
         let b = unsafe { &*self.buffer_range(b_range) };
-        Iter::new(a.iter(), b.iter())
+        Ok(Iter::new(a.iter(), b.iter()))
     }
 
     /// Creates an iterator that covers the specified mutable range in the
     /// deque.
     ///
-    /// # Panics
-    ///
-    /// Panics if the range has `start_bound > end_bound`, or, if the range is
-    /// bounded on either end and past the length of the deque.
+    /// Returns [`RangeError`] if the range is invalid for this deque.
     #[inline]
-    pub fn range_mut<R>(&mut self, range: R) -> IterMut<'_, T>
+    pub fn range_mut<R>(&mut self, range: R) -> Result<IterMut<'_, T>, RangeError>
     where
         R: RangeBounds<usize>,
     {
-        let (a_range, b_range) = self.slice_ranges(range, self.len);
+        let range = checked_slice_range(range, self.len)?;
+        let (a_range, b_range) = self.slice_ranges(range);
         // SAFETY: the ranges are valid, disjoint ranges into the physical
         // buffer.
         let a = unsafe { &mut *self.buffer_range(a_range) };
         let b = unsafe { &mut *self.buffer_range(b_range) };
-        IterMut::new(a.iter_mut(), b.iter_mut())
+        Ok(IterMut::new(a.iter_mut(), b.iter_mut()))
     }
 
     /// Removes the specified range from the deque in bulk, returning all
     /// removed elements as an iterator.
     ///
-    /// # Panics
-    ///
-    /// Panics if the range has `start_bound > end_bound`, or, if the range is
-    /// bounded on either end and past the length of the deque.
+    /// Returns [`RangeError`] if the range is invalid for this deque.
     #[inline]
-    pub fn drain<R>(&mut self, range: R) -> Drain<'_, T>
+    pub fn drain<R>(&mut self, range: R) -> Result<Drain<'_, T>, RangeError>
     where
         R: RangeBounds<usize>,
     {
         // Memory safety: when the Drain is first created, the source deque is
         // shortened to make sure no uninitialized or moved-from elements are
         // accessible if the Drain's destructor never runs.
-        let Range { start, end } = slice_range(range, self.len);
-        let drain_start = start;
+        let Range { start, end } = checked_slice_range(range, self.len)?;
         let drain_len = end - start;
 
         // SAFETY: `start..end` is a valid range within the deque.
-        unsafe { Drain::new(self, drain_start, drain_len) }
+        Ok(unsafe { Drain::new(self, start, drain_len) })
     }
 
     /// Creates a splicing iterator that replaces the specified range in the
@@ -1041,20 +1176,18 @@ impl<T> VecDeque<T> {
     /// than promised and the deque cannot grow while the guard is dropped, the
     /// remaining replacement elements are dropped.
     ///
-    /// # Panics
-    ///
-    /// Panics if the range has `start_bound > end_bound`, or, if the range is
-    /// bounded on either end and past the length of the deque.
+    /// Returns [`Error::Range`] if the range is invalid and
+    /// [`Error::Reserve`] if the required capacity cannot be allocated.
     pub fn splice<R, I>(
         &mut self,
         range: R,
         replace_with: I,
-    ) -> Result<Splice<'_, I::IntoIter>, ReserveError>
+    ) -> Result<Splice<'_, I::IntoIter>, Error>
     where
         R: RangeBounds<usize>,
         I: IntoIterator<Item = T>,
     {
-        let Range { start, end } = slice_range(range, self.len);
+        let Range { start, end } = checked_slice_range(range, self.len)?;
         let removed = end - start;
 
         let replace_with = replace_with.into_iter();
@@ -1062,8 +1195,10 @@ impl<T> VecDeque<T> {
         // Current capacity already covers the elements about to be removed.
         self.reserve(upper.unwrap_or(lower).saturating_sub(removed))?;
 
+        // SAFETY: `start..end` is a valid range within the deque.
+        let drain = unsafe { Drain::new(self, start, removed) };
         Ok(Splice {
-            drain: self.drain(start..end),
+            drain,
             replace_with,
         })
     }
@@ -1246,7 +1381,7 @@ impl<T> VecDeque<T> {
     pub fn swap_remove_front(&mut self, index: usize) -> Option<T> {
         let length = self.len;
         if index < length && index != 0 {
-            self.swap(index, 0);
+            self.swap_unchecked(index, 0);
         } else if index >= length {
             return None;
         }
@@ -1260,7 +1395,7 @@ impl<T> VecDeque<T> {
     pub fn swap_remove_back(&mut self, index: usize) -> Option<T> {
         let length = self.len;
         if length > 0 && index < length - 1 {
-            self.swap(index, length - 1);
+            self.swap_unchecked(index, length - 1);
         } else if index >= length {
             return None;
         }
@@ -1270,10 +1405,10 @@ impl<T> VecDeque<T> {
     /// Inserts an element at `index` within the deque, shifting all elements
     /// with indices greater than or equal to `index` towards the back.
     ///
-    /// # Panics
-    ///
-    /// Panics if `index` is strictly greater than the deque's length.
-    pub fn insert(&mut self, index: usize, value: T) -> Result<(), ReserveError> {
+    /// Returns [`Error::Index`] if `index` is strictly greater than the deque's
+    /// length, or [`Error::Reserve`] if the deque must grow and allocation
+    /// fails.
+    pub fn insert(&mut self, index: usize, value: T) -> Result<(), Error> {
         let _ = self.insert_mut(index, value)?;
         Ok(())
     }
@@ -1282,11 +1417,13 @@ impl<T> VecDeque<T> {
     /// with indices greater than or equal to `index` towards the back, and
     /// returning a reference to it.
     ///
-    /// # Panics
-    ///
-    /// Panics if `index` is strictly greater than the deque's length.
-    pub fn insert_mut(&mut self, index: usize, value: T) -> Result<&mut T, ReserveError> {
-        assert!(index <= self.len(), "index out of bounds");
+    /// Returns [`Error::Index`] if `index` is strictly greater than the deque's
+    /// length, or [`Error::Reserve`] if the deque must grow and allocation
+    /// fails.
+    pub fn insert_mut(&mut self, index: usize, value: T) -> Result<&mut T, Error> {
+        if index > self.len() {
+            return Err(IndexError::OutOfBounds.into());
+        }
 
         if self.is_full() {
             self.grow()?;
@@ -1295,8 +1432,8 @@ impl<T> VecDeque<T> {
         let k = self.len - index;
         if k < index {
             // `index + 1` can't overflow, because if index was usize::MAX, then
-            // either the assert would've failed, or the deque would've tried to
-            // grow past usize::MAX and returned an error.
+            // either the bounds check would've failed, or the deque would've
+            // tried to grow past usize::MAX and returned an error.
             // SAFETY: see `remove()` for why this wrap_copy call is safe.
             unsafe {
                 self.wrap_copy(
@@ -1355,13 +1492,14 @@ impl<T> VecDeque<T> {
     /// Returns a newly allocated `VecDeque`. `self` contains elements
     /// `[0, at)`, and the returned deque contains elements `[at, len)`.
     ///
-    /// # Panics
-    ///
-    /// Panics if `at > len`.
+    /// Returns [`Error::Index`] if `at > len`, or [`Error::Reserve`] if the
+    /// allocation for the new deque fails.
     #[inline]
-    pub fn split_off(&mut self, at: usize) -> Result<Self, ReserveError> {
+    pub fn split_off(&mut self, at: usize) -> Result<Self, Error> {
         let len = self.len;
-        assert!(at <= len, "`at` out of bounds");
+        if at > len {
+            return Err(IndexError::OutOfBounds.into());
+        }
 
         let other_len = len - at;
         let mut other = VecDeque::with_capacity_in(other_len, self.allocator())?;
@@ -1407,9 +1545,9 @@ impl<T> VecDeque<T> {
 
     /// Moves all the elements of `other` into `self`, leaving `other` empty.
     ///
-    /// # Panics
-    ///
-    /// Panics if the new number of elements in self overflows a `usize`.
+    /// Returns [`ReserveError::CapacityOverflow`] if the new number of elements
+    /// would overflow a `usize`, or another [`ReserveError`] if allocation
+    /// fails.
     #[inline]
     pub fn append(&mut self, other: &mut Self) -> Result<(), ReserveError> {
         if is_zst::<T>() {
@@ -1459,7 +1597,9 @@ impl<T> VecDeque<T> {
 
         // Stage 1: All values are retained.
         while cur < len {
-            if !f(&mut self[cur]) {
+            // SAFETY: `cur < len`.
+            let keep = f(unsafe { self.get_unchecked_mut(cur) });
+            if !keep {
                 cur += 1;
                 break;
             }
@@ -1468,12 +1608,15 @@ impl<T> VecDeque<T> {
         }
         // Stage 2: Swap retained value into current idx.
         while cur < len {
-            if !f(&mut self[cur]) {
+            // SAFETY: `cur < len`.
+            let keep = f(unsafe { self.get_unchecked_mut(cur) });
+            if !keep {
                 cur += 1;
                 continue;
             }
 
-            self.swap(idx, cur);
+            // SAFETY: `idx < cur < len`.
+            self.swap_unchecked(idx, cur);
             cur += 1;
             idx += 1;
         }
@@ -1635,12 +1778,12 @@ impl<T> VecDeque<T> {
 
     /// Rotates the double-ended queue `n` places to the left.
     ///
-    /// # Panics
-    ///
-    /// If `n` is greater than `len()`. Note that `n == len()` does *not* panic
-    /// and is a no-op rotation.
-    pub fn rotate_left(&mut self, n: usize) {
-        assert!(n <= self.len());
+    /// Returns [`IndexError::OutOfBounds`] if `n` is greater than `len()`. Note
+    /// that `n == len()` does *not* fail and is a no-op rotation.
+    pub fn rotate_left(&mut self, n: usize) -> Result<(), IndexError> {
+        if n > self.len() {
+            return Err(IndexError::OutOfBounds);
+        }
         let k = self.len - n;
         if n <= k {
             // SAFETY: `n <= len / 2`.
@@ -1649,16 +1792,17 @@ impl<T> VecDeque<T> {
             // SAFETY: `k <= len / 2`.
             unsafe { self.rotate_right_inner(k) }
         }
+        Ok(())
     }
 
     /// Rotates the double-ended queue `n` places to the right.
     ///
-    /// # Panics
-    ///
-    /// If `n` is greater than `len()`. Note that `n == len()` does *not* panic
-    /// and is a no-op rotation.
-    pub fn rotate_right(&mut self, n: usize) {
-        assert!(n <= self.len());
+    /// Returns [`IndexError::OutOfBounds`] if `n` is greater than `len()`. Note
+    /// that `n == len()` does *not* fail and is a no-op rotation.
+    pub fn rotate_right(&mut self, n: usize) -> Result<(), IndexError> {
+        if n > self.len() {
+            return Err(IndexError::OutOfBounds);
+        }
         let k = self.len - n;
         if n <= k {
             // SAFETY: `n <= len / 2`.
@@ -1667,6 +1811,7 @@ impl<T> VecDeque<T> {
             // SAFETY: `k <= len / 2`.
             unsafe { self.rotate_left_inner(k) }
         }
+        Ok(())
     }
 
     // SAFETY: the following two methods require that the rotation amount be
@@ -1840,12 +1985,15 @@ impl<T> VecDeque<T> {
     }
 
     /// Replaces the deque's contents with a copy of `src` values.
-    pub fn extend_from_within<R>(&mut self, src: R) -> Result<(), ReserveError>
+    ///
+    /// Returns [`Error::Range`] if `src` is invalid and [`Error::Reserve`] if
+    /// the required capacity cannot be allocated.
+    pub fn extend_from_within<R>(&mut self, src: R) -> Result<(), Error>
     where
         R: RangeBounds<usize>,
         T: Clone,
     {
-        let range = slice_range(src, self.len());
+        let range = checked_slice_range(src, self.len())?;
         self.reserve(range.len())?;
 
         // SAFETY:
@@ -1858,12 +2006,15 @@ impl<T> VecDeque<T> {
     }
 
     /// Clones the elements at the range `src` and prepends them to the front.
-    pub fn prepend_from_within<R>(&mut self, src: R) -> Result<(), ReserveError>
+    ///
+    /// Returns [`Error::Range`] if `src` is invalid and [`Error::Reserve`] if
+    /// the required capacity cannot be allocated.
+    pub fn prepend_from_within<R>(&mut self, src: R) -> Result<(), Error>
     where
         R: RangeBounds<usize>,
         T: Clone,
     {
-        let range = slice_range(src, self.len());
+        let range = checked_slice_range(src, self.len())?;
         self.reserve(range.len())?;
 
         // SAFETY:
@@ -2017,14 +2168,15 @@ impl<T> VecDeque<T> {
     /// Overrides the head index of an empty deque. Used by the ported
     /// standard-library tests to exercise every physical layout.
     ///
-    /// # Panics
-    ///
-    /// Panics if the deque is not empty or if `head > capacity`.
+    /// Returns [`IndexError::OutOfBounds`] if the deque is not empty or if
+    /// `head > capacity`.
     #[doc(hidden)]
-    pub fn __set_head_for_test(&mut self, head: usize) {
-        assert!(self.is_empty(), "can only set the head of an empty deque");
-        assert!(head <= self.capacity(), "head must not exceed the capacity");
+    pub fn __set_head_for_test(&mut self, head: usize) -> Result<(), IndexError> {
+        if !self.is_empty() || head > self.capacity() {
+            return Err(IndexError::OutOfBounds);
+        }
         self.head = WrappedIndex::from_arbitrary_number(head);
+        Ok(())
     }
 
     /// Returns the physical head index. Used by the ported standard-library
@@ -2200,22 +2352,6 @@ impl<T: Hash> Hash for VecDeque<T> {
         // point varies between otherwise identical deques.
         self.len.hash(state);
         self.iter().for_each(|elem| elem.hash(state));
-    }
-}
-
-impl<T> Index<usize> for VecDeque<T> {
-    type Output = T;
-
-    #[inline]
-    fn index(&self, index: usize) -> &T {
-        self.get(index).expect("out of bounds access")
-    }
-}
-
-impl<T> IndexMut<usize> for VecDeque<T> {
-    #[inline]
-    fn index_mut(&mut self, index: usize) -> &mut T {
-        self.get_mut(index).expect("out of bounds access")
     }
 }
 

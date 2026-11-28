@@ -58,7 +58,10 @@ pub use vec::{
     ChunkError, Drain, ExtractIf, IndexError as VecIndexError, IntoIter, PeekMut,
     RangeError as VecRangeError, Splice, Vec, VecError,
 };
-pub use vec_deque::VecDeque;
+pub use vec_deque::{
+    Error as VecDequeError, IndexError as VecDequeIndexError, RangeError as VecDequeRangeError,
+    VecDeque,
+};
 
 /// Fallible B-tree map (module form, mirroring `std::collections::btree_map`).
 pub mod btree_map {

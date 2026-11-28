@@ -7,6 +7,7 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use fallible_collections2::vec_deque::{Error as DequeError, IndexError, RangeError};
 use fallible_collections2::{Alloc, ReserveError, VecDeque};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -136,7 +137,10 @@ fn split_off_failure_leaves_original_intact() {
     let _guard = reset();
     let mut d = deque_with(&[1, 2, 3, 4, 5]);
     FAIL_NEXT.store(true, Ordering::SeqCst);
-    assert_eq!(d.split_off(2).err(), Some(ReserveError::AllocationFailed));
+    assert_eq!(
+        d.split_off(2).err(),
+        Some(DequeError::Reserve(ReserveError::AllocationFailed))
+    );
     assert_eq!(d, [1, 2, 3, 4, 5]);
 }
 
@@ -146,7 +150,10 @@ fn splice_failure_leaves_deque_intact() {
     let mut d = deque_with(&[1, 2, 3, 4, 5]);
     FAIL_NEXT.store(true, Ordering::SeqCst);
     let res = d.splice(1..3, [7, 8, 9, 10]);
-    assert_eq!(res.err(), Some(ReserveError::AllocationFailed));
+    assert_eq!(
+        res.err(),
+        Some(DequeError::Reserve(ReserveError::AllocationFailed))
+    );
     assert_eq!(d, [1, 2, 3, 4, 5]);
 }
 
@@ -216,4 +223,95 @@ fn shrink_failure_is_returned_not_unwound() {
         d.iter().copied().collect::<std::vec::Vec<_>>(),
         (0..10).collect::<std::vec::Vec<_>>()
     );
+}
+
+#[test]
+fn index_errors_are_returned_not_unwound() {
+    let _guard = reset();
+    let mut d = deque_with(&[1, 2, 3]);
+
+    // Insertion allows `index == len` only.
+    assert_eq!(
+        d.insert(4, 9),
+        Err(DequeError::Index(IndexError::OutOfBounds))
+    );
+    assert_eq!(
+        d.insert_mut(usize::MAX, 9),
+        Err(DequeError::Index(IndexError::OutOfBounds))
+    );
+    assert_eq!(
+        d.split_off(4),
+        Err(DequeError::Index(IndexError::OutOfBounds))
+    );
+    assert_eq!(d.swap(0, 3), Err(IndexError::OutOfBounds));
+    assert_eq!(d.swap(3, 0), Err(IndexError::OutOfBounds));
+    assert_eq!(d.rotate_left(4), Err(IndexError::OutOfBounds));
+    assert_eq!(d.rotate_right(4), Err(IndexError::OutOfBounds));
+
+    // Non-panicking `Option` accessors.
+    assert_eq!(d.get(3), None);
+    assert_eq!(d.get_mut(3), None);
+    assert_eq!(d.remove(3), None);
+    assert_eq!(d.swap_remove_front(3), None);
+    assert_eq!(d.swap_remove_back(3), None);
+
+    // Nothing changed.
+    assert_eq!(d, [1, 2, 3]);
+
+    // The test-only head setter is fallible too.
+    assert_eq!(
+        d.__set_head_for_test(0),
+        Err(IndexError::OutOfBounds),
+        "the deque must be empty"
+    );
+    d.clear();
+    d.__set_head_for_test(0).unwrap();
+    assert_eq!(
+        d.__set_head_for_test(usize::MAX),
+        Err(IndexError::OutOfBounds),
+        "head must not exceed capacity"
+    );
+    d.__set_head_for_test(0).unwrap();
+}
+
+#[test]
+fn range_errors_are_returned_not_unwound() {
+    let _guard = reset();
+    let mut d = deque_with(&[1, 2, 3]);
+
+    assert_eq!(d.range(2..4).err(), Some(RangeError::EndOutOfBounds));
+    assert_eq!(d.range(2..1).err(), Some(RangeError::StartGreaterThanEnd));
+    assert_eq!(d.range_mut(2..4).err(), Some(RangeError::EndOutOfBounds));
+    assert_eq!(d.drain(2..4).err(), Some(RangeError::EndOutOfBounds));
+    assert_eq!(
+        d.extract_if(2..4, |_| true).err(),
+        Some(RangeError::EndOutOfBounds)
+    );
+    assert_eq!(d.truncate_to_range(2..4), Err(RangeError::EndOutOfBounds));
+    assert_eq!(
+        d.extend_from_within(2..4),
+        Err(DequeError::Range(RangeError::EndOutOfBounds))
+    );
+    assert_eq!(
+        d.prepend_from_within(2..4),
+        Err(DequeError::Range(RangeError::EndOutOfBounds))
+    );
+    assert_eq!(
+        d.splice(2..4, [9]).err(),
+        Some(DequeError::Range(RangeError::EndOutOfBounds))
+    );
+
+    // An overflowing bound is reported, not panicked on.
+    assert_eq!(d.range(0..=usize::MAX).err(), Some(RangeError::Overflow));
+    assert_eq!(
+        d.range((
+            core::ops::Bound::Excluded(usize::MAX),
+            core::ops::Bound::Unbounded
+        ))
+        .err(),
+        Some(RangeError::Overflow)
+    );
+
+    // Nothing changed.
+    assert_eq!(d, [1, 2, 3]);
 }

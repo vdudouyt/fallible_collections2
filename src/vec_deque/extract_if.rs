@@ -1,7 +1,7 @@
-use core::ops::{Range, RangeBounds};
+use core::ops::Range;
 use core::{fmt, ptr};
 
-use super::{VecDeque, slice_range};
+use super::VecDeque;
 
 /// An iterator which uses a closure to determine if an element should be
 /// removed.
@@ -26,9 +26,10 @@ pub struct ExtractIf<'a, T, F> {
 }
 
 impl<'a, T, F> ExtractIf<'a, T, F> {
-    pub(super) fn new<R: RangeBounds<usize>>(vec: &'a mut VecDeque<T>, pred: F, range: R) -> Self {
+    /// `range` must already be validated against `vec.len()`.
+    pub(super) fn new(vec: &'a mut VecDeque<T>, pred: F, range: Range<usize>) -> Self {
         let old_len = vec.len();
-        let Range { start, end } = slice_range(range, old_len);
+        let Range { start, end } = range;
 
         // Guard against the deque getting leaked (leak amplification).
         vec.len = 0;
