@@ -8,8 +8,8 @@ checked against the upstream tree.
 | Type | Upstream test source(s) | Functions / generated tests | Status |
 |---|---|---|---|
 | `Vec` | `alloctests/tests/vec.rs`, `alloc/src/raw_vec/tests.rs` | 154 + 6 | All 154 `Vec` tests and all 6 `raw_vec` tests present by name; 137 `Vec` tests enabled, 17 disabled (documented in `tests/EXCLUSIONS.md`). The two upstream ZST reserve-panic tests keep their names but assert `Err(CapacityOverflow)`. |
-| `VecDeque` | `alloc/src/collections/vec_deque/tests.rs`, `alloctests/tests/vec_deque.rs` | 49 + 115 | All 164 present and enabled. The 7 `#[bench]` functions are not tests. |
-| `VecDeque` alloc-error | `alloctests/tests/vec_deque_alloc_error.rs` | 1 | Adapted to the fallible API as `shrink_failure_is_returned_not_unwound` (the upstream test expects `handle_alloc_error` to unwind; ours returns `Err`). |
+| `VecDeque` | `alloc/src/collections/vec_deque/tests.rs`, `alloctests/tests/vec_deque.rs` | 49 + 115 | All 164 present and enabled. The 7 `#[bench]` functions are not tests. Panicking index/range tests now assert `IndexError`/`RangeError`, and `#[should_panic]` coverage was replaced by error assertions. |
+| `VecDeque` alloc-error / bounds | `alloctests/tests/vec_deque_alloc_error.rs` | 1 + 13 | Adapted to the fallible API as `shrink_failure_is_returned_not_unwound` (the upstream test expects `handle_alloc_error` to unwind; ours returns `Err`), plus 13 allocation-failure and panic-free bounds tests. |
 | `HashMap` | `std/src/collections/hash/map/tests.rs` | 52 | All ported; plus 10 fallible, 1 `eq_diff_len`, 1 Vec regression test. |
 | `HashMap` (vendored hashbrown) | `vendor/hashbrown-0.17.1` (`src/map.rs`, `src/raw.rs`, `src/raw_entry.rs`, `src/table.rs`, `tests/*.rs`) | 105 unit + 8 integration + 275 doc-tests | Vendored tests included under `vendor/hashbrown/tests`; all pass. Run with `cargo test --manifest-path vendor/hashbrown/Cargo.toml`. |
 | `HashSet` | `std/src/collections/hash/set/tests.rs` | 25 | All ported; plus selected hashbrown set/stress tests and 12 fallible tests. |
@@ -38,7 +38,7 @@ Not ported yet: `ThinBox` (unstable).
 
 ## Totals
 
-- Top-level crate (`cargo test`): **1239 tests**, all passing.
+- Top-level crate (`cargo test`): **1240 tests**, all passing.
 - Vendored hashbrown (`cargo test --manifest-path vendor/hashbrown/Cargo.toml`):
   **113 tests + 275 doc-tests**, all passing.
 - Combined: **1352 test functions + 275 hashbrown doc-tests**.

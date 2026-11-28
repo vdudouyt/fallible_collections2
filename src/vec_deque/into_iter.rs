@@ -57,7 +57,8 @@ impl<T> IntoIter<T> {
             self.inner.clear();
             n - len
         } else {
-            self.inner.drain(..n);
+            // The range is always valid (`n <= len`).
+            let _ = self.inner.drain(..n);
             0
         };
         NonZero::new(rem).map_or(Ok(()), Err)

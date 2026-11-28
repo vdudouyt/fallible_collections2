@@ -8,10 +8,11 @@ Loom, fuzzing, and a 32-bit target.
 
 | Configuration | Command | Result |
 |---|---|---|
-| Stable debug | `cargo test` | 1239 passed |
+| Stable debug | `cargo test` | 1240 passed |
 | Stable release | `cargo test --release` | all passed |
 | Vendored hashbrown | `cargo test --manifest-path vendor/hashbrown/Cargo.toml` | 113 tests + 275 doc-tests passed |
 | Miri, Stacked Borrows | `cargo +nightly miri test` | full suite passed, including `arc_drop_dereferenceable_race` |
+| Miri, VecDeque | `cargo +nightly miri test --test vec_deque --test vec_deque_fallible --lib` | passed |
 | Miri, strict provenance | `MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri test --test fallible --test weak --test arc --test rc --test boxed --test btree_map --test string --test btree_set --test linked_list --test c_string --test path --test os_string --test cow --test binary_heap` | passed |
 | Miri, vendored hashbrown | `cargo +nightly miri test --manifest-path vendor/hashbrown/Cargo.toml --lib` and the Miri-compatible integration tests (`equivalent_trait`, `hasher_unwind`, `serde`) | 103 unit + 7 integration tests passed, 2 ignored |
 | AddressSanitizer | `ASAN_OPTIONS=allocator_may_return_null=1 RUSTFLAGS="-Zsanitizer=address" cargo +nightly test --tests` | all tests passed |
@@ -46,5 +47,23 @@ Loom, fuzzing, and a 32-bit target.
   rayon/crossbeam-epoch global worker pool leaves threads running when the
   Miri process ends. They run under ASan and the normal suite. Upstream already
   marks `set.rs` and `hasher.rs` as `cfg(not(miri))`.
-- The `panic-free` API rule is not yet implemented; the crate still has the
-  documented indexing/bounds/refcount panics.
+
+## Panic freedom
+
+`VecDeque` has no panic path reachable from safe code:
+
+- Out-of-bounds indices are reported through `IndexError` or `Option`; range
+  failures through `RangeError`; combined index/range + allocation failures
+  through `VecDequeError`.
+- `Index`/`IndexMut` are not implemented, so there is no implicit panicking
+  indexing.
+- `slice_range` is replaced by a checked helper. Range endpoints that overflow
+  `usize` are reported as `RangeError::Overflow`.
+
+The remaining `debug_assert!` calls check internal `VecDeque` invariants (valid
+head/length, non-overlapping copy ranges, rotation amounts at most half the
+length) and preconditions of `unsafe` helpers. They are not reachable from safe
+APIs: they fire only if an internal invariant is broken. The `unsafe`
+constructors (`from_raw_parts_in`, `from_contiguous_raw_parts_in`) and the
+`unsafe` helpers likewise require their documented preconditions, which are the
+caller's responsibility.

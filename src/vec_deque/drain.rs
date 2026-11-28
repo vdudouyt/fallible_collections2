@@ -58,8 +58,7 @@ impl<'a, T> Drain<'a, T> {
             // SAFETY: `logical_remaining_range` represents the range into the
             // logical buffer of elements that haven't been drained yet, so
             // they're all initialized.
-            let (a_range, b_range) =
-                deque.slice_ranges(logical_remaining_range.clone(), logical_remaining_range.end);
+            let (a_range, b_range) = deque.slice_ranges(logical_remaining_range);
             (deque.buffer_range(a_range), deque.buffer_range(b_range))
         }
     }

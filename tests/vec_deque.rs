@@ -17,7 +17,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fallible_collections2::ReserveError::{self, CapacityOverflow};
-use fallible_collections2::vec_deque::Drain;
+use fallible_collections2::vec_deque::{Drain, Error as DequeError, IndexError, RangeError};
 use fallible_collections2::{Alloc, Vec as FVec, VecDeque};
 
 const A: Alloc = Alloc::SYSTEM;
@@ -179,10 +179,10 @@ fn test_simple() {
     assert_eq!(d.len(), 3);
     d.push_front(1).unwrap();
     assert_eq!(d.len(), 4);
-    assert_eq!(d[0], 1);
-    assert_eq!(d[1], 2);
-    assert_eq!(d[2], 3);
-    assert_eq!(d[3], 4);
+    assert_eq!(*d.get(0).unwrap(), 1);
+    assert_eq!(*d.get(1).unwrap(), 2);
+    assert_eq!(*d.get(2).unwrap(), 3);
+    assert_eq!(*d.get(3).unwrap(), 4);
 }
 
 fn test_parameterized<T: Clone + PartialEq + Debug>(a: T, b: T, c: T, d: T) {
@@ -209,10 +209,10 @@ fn test_parameterized<T: Clone + PartialEq + Debug>(a: T, b: T, c: T, d: T) {
     assert_eq!(deq.len(), 3);
     deq.push_front(a.clone()).unwrap();
     assert_eq!(deq.len(), 4);
-    assert_eq!(deq[0].clone(), a.clone());
-    assert_eq!(deq[1].clone(), b.clone());
-    assert_eq!(deq[2].clone(), c.clone());
-    assert_eq!(deq[3].clone(), d.clone());
+    assert_eq!(deq.get(0).unwrap().clone(), a.clone());
+    assert_eq!(deq.get(1).unwrap().clone(), b.clone());
+    assert_eq!(deq.get(2).unwrap().clone(), c.clone());
+    assert_eq!(deq.get(3).unwrap().clone(), d.clone());
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn test_push_front_grow() {
     assert_eq!(deq.len(), 66);
 
     for i in 0..66 {
-        assert_eq!(deq[i], 65 - i);
+        assert_eq!(*deq.get(i).unwrap(), 65 - i);
     }
 
     let mut deq = VecDeque::new_in(A);
@@ -272,7 +272,7 @@ fn test_push_front_grow() {
     }
 
     for i in 0..66 {
-        assert_eq!(deq[i], i);
+        assert_eq!(*deq.get(i).unwrap(), i);
     }
 }
 
@@ -282,31 +282,35 @@ fn test_index() {
     for i in 1..4 {
         deq.push_front(i).unwrap();
     }
-    assert_eq!(deq[1], 2);
+    assert_eq!(deq.get(1), Some(&2));
 }
 
 #[test]
-#[should_panic]
 fn test_index_out_of_bounds() {
     let mut deq = VecDeque::new_in(A);
     for i in 1..4 {
         deq.push_front(i).unwrap();
     }
-    deq[3];
+    assert_eq!(deq.get(3), None);
+    assert_eq!(deq.get_mut(3), None);
 }
 
 #[test]
-#[should_panic]
 fn test_range_start_overflow() {
     let deq = ToDeque::to_deque(vec![1, 2, 3]);
-    deq.range((Included(0), Included(usize::MAX)));
+    assert!(matches!(
+        deq.range((Included(0), Included(usize::MAX))),
+        Err(RangeError::Overflow)
+    ));
 }
 
 #[test]
-#[should_panic]
 fn test_range_end_overflow() {
     let deq = ToDeque::to_deque(vec![1, 2, 3]);
-    deq.range((Excluded(usize::MAX), Included(0)));
+    assert!(matches!(
+        deq.range((Excluded(usize::MAX), Included(0))),
+        Err(RangeError::Overflow)
+    ));
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -446,7 +450,7 @@ fn test_reserve() {
 fn test_swap() {
     let mut d: VecDeque<_> = (0..5).collect_deque();
     d.pop_front();
-    d.swap(0, 3);
+    d.swap(0, 3).unwrap();
     assert_eq!(d.iter().cloned().collect::<Vec<_>>(), [4, 2, 3, 1]);
 }
 
@@ -655,7 +659,7 @@ fn test_drain() {
         let mut d: VecDeque<i32> = VecDeque::new_in(A);
 
         {
-            let mut iter = d.drain(..);
+            let mut iter = d.drain(..).unwrap();
 
             assert_eq!(iter.size_hint(), (0, Some(0)));
             assert_eq!(iter.next(), None);
@@ -672,7 +676,7 @@ fn test_drain() {
             d.push_back(i).unwrap();
         }
 
-        assert_eq!(d.drain(..).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        assert_eq!(d.drain(..).unwrap().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
         assert!(d.is_empty());
     }
 
@@ -685,7 +689,10 @@ fn test_drain() {
         for i in 6..9 {
             d.push_front(i).unwrap();
         }
-        assert_eq!(d.drain(..).collect::<Vec<_>>(), [8, 7, 6, 0, 1, 2, 3, 4]);
+        assert_eq!(
+            d.drain(..).unwrap().collect::<Vec<_>>(),
+            [8, 7, 6, 0, 1, 2, 3, 4]
+        );
         assert!(d.is_empty());
     }
 
@@ -700,7 +707,7 @@ fn test_drain() {
         }
 
         {
-            let mut it = d.drain(..);
+            let mut it = d.drain(..).unwrap();
             assert_eq!(it.size_hint(), (8, Some(8)));
             assert_eq!(it.next(), Some(8));
             assert_eq!(it.size_hint(), (7, Some(7)));
@@ -1269,10 +1276,10 @@ fn test_extend_ref() {
     v.extend([2, 3, 4]).unwrap();
 
     assert_eq!(v.len(), 4);
-    assert_eq!(v[0], 1);
-    assert_eq!(v[1], 2);
-    assert_eq!(v[2], 3);
-    assert_eq!(v[3], 4);
+    assert_eq!(*v.get(0).unwrap(), 1);
+    assert_eq!(*v.get(1).unwrap(), 2);
+    assert_eq!(*v.get(2).unwrap(), 3);
+    assert_eq!(*v.get(3).unwrap(), 4);
 
     let mut w = VecDeque::new_in(A);
     w.push_back(5).unwrap();
@@ -1280,12 +1287,12 @@ fn test_extend_ref() {
     v.extend(w.iter().cloned()).unwrap();
 
     assert_eq!(v.len(), 6);
-    assert_eq!(v[0], 1);
-    assert_eq!(v[1], 2);
-    assert_eq!(v[2], 3);
-    assert_eq!(v[3], 4);
-    assert_eq!(v[4], 5);
-    assert_eq!(v[5], 6);
+    assert_eq!(*v.get(0).unwrap(), 1);
+    assert_eq!(*v.get(1).unwrap(), 2);
+    assert_eq!(*v.get(2).unwrap(), 3);
+    assert_eq!(*v.get(3).unwrap(), 4);
+    assert_eq!(*v.get(4).unwrap(), 5);
+    assert_eq!(*v.get(5).unwrap(), 6);
 }
 
 #[test]
@@ -1551,52 +1558,52 @@ fn test_rotate_nop() {
     let mut v: VecDeque<_> = (0..10).collect_deque();
     assert_unchanged(&v);
 
-    v.rotate_left(0);
+    v.rotate_left(0).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_left(10);
+    v.rotate_left(10).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_right(0);
+    v.rotate_right(0).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_right(10);
+    v.rotate_right(10).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_left(3);
-    v.rotate_right(3);
+    v.rotate_left(3).unwrap();
+    v.rotate_right(3).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_right(3);
-    v.rotate_left(3);
+    v.rotate_right(3).unwrap();
+    v.rotate_left(3).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_left(6);
-    v.rotate_right(6);
+    v.rotate_left(6).unwrap();
+    v.rotate_right(6).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_right(6);
-    v.rotate_left(6);
+    v.rotate_right(6).unwrap();
+    v.rotate_left(6).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_left(3);
-    v.rotate_left(7);
+    v.rotate_left(3).unwrap();
+    v.rotate_left(7).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_right(4);
-    v.rotate_right(6);
+    v.rotate_right(4).unwrap();
+    v.rotate_right(6).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_left(1);
-    v.rotate_left(2);
-    v.rotate_left(3);
-    v.rotate_left(4);
+    v.rotate_left(1).unwrap();
+    v.rotate_left(2).unwrap();
+    v.rotate_left(3).unwrap();
+    v.rotate_left(4).unwrap();
     assert_unchanged(&v);
 
-    v.rotate_right(1);
-    v.rotate_right(2);
-    v.rotate_right(3);
-    v.rotate_right(4);
+    v.rotate_right(1).unwrap();
+    v.rotate_right(2).unwrap();
+    v.rotate_right(3).unwrap();
+    v.rotate_right(4).unwrap();
     assert_unchanged(&v);
 
     fn assert_unchanged(v: &VecDeque<i32>) {
@@ -1608,19 +1615,19 @@ fn test_rotate_nop() {
 fn test_rotate_left_parts() {
     let mut v: VecDeque<_> = VecDeque::with_capacity_in(8, A).unwrap();
     v.extend(1..=7).unwrap();
-    v.rotate_left(2);
+    v.rotate_left(2).unwrap();
     assert_eq!(v.as_slices(), (&[3, 4, 5, 6, 7, 1][..], &[2][..]));
-    v.rotate_left(2);
+    v.rotate_left(2).unwrap();
     assert_eq!(v.as_slices(), (&[5, 6, 7, 1][..], &[2, 3, 4][..]));
-    v.rotate_left(2);
+    v.rotate_left(2).unwrap();
     assert_eq!(v.as_slices(), (&[7, 1][..], &[2, 3, 4, 5, 6][..]));
-    v.rotate_left(2);
+    v.rotate_left(2).unwrap();
     assert_eq!(v.as_slices(), (&[2, 3, 4, 5, 6, 7, 1][..], &[][..]));
-    v.rotate_left(2);
+    v.rotate_left(2).unwrap();
     assert_eq!(v.as_slices(), (&[4, 5, 6, 7, 1, 2][..], &[3][..]));
-    v.rotate_left(2);
+    v.rotate_left(2).unwrap();
     assert_eq!(v.as_slices(), (&[6, 7, 1, 2][..], &[3, 4, 5][..]));
-    v.rotate_left(2);
+    v.rotate_left(2).unwrap();
     assert_eq!(v.as_slices(), (&[1, 2][..], &[3, 4, 5, 6, 7][..]));
 }
 
@@ -1628,19 +1635,19 @@ fn test_rotate_left_parts() {
 fn test_rotate_right_parts() {
     let mut v: VecDeque<_> = VecDeque::with_capacity_in(8, A).unwrap();
     v.extend(1..=7).unwrap();
-    v.rotate_right(2);
+    v.rotate_right(2).unwrap();
     assert_eq!(v.as_slices(), (&[6, 7][..], &[1, 2, 3, 4, 5][..]));
-    v.rotate_right(2);
+    v.rotate_right(2).unwrap();
     assert_eq!(v.as_slices(), (&[4, 5, 6, 7][..], &[1, 2, 3][..]));
-    v.rotate_right(2);
+    v.rotate_right(2).unwrap();
     assert_eq!(v.as_slices(), (&[2, 3, 4, 5, 6, 7][..], &[1][..]));
-    v.rotate_right(2);
+    v.rotate_right(2).unwrap();
     assert_eq!(v.as_slices(), (&[7, 1, 2, 3, 4, 5, 6][..], &[][..]));
-    v.rotate_right(2);
+    v.rotate_right(2).unwrap();
     assert_eq!(v.as_slices(), (&[5, 6][..], &[7, 1, 2, 3, 4][..]));
-    v.rotate_right(2);
+    v.rotate_right(2).unwrap();
     assert_eq!(v.as_slices(), (&[3, 4, 5, 6][..], &[7, 1, 2][..]));
-    v.rotate_right(2);
+    v.rotate_right(2).unwrap();
     assert_eq!(v.as_slices(), (&[1, 2, 3, 4, 5, 6][..], &[7][..]));
 }
 
@@ -1654,10 +1661,10 @@ fn test_rotate_left_random() {
     let mut v: VecDeque<_> = (0..n).collect_deque();
     let mut total_shift = 0;
     for shift in shifts.iter().cloned() {
-        v.rotate_left(shift);
+        v.rotate_left(shift).unwrap();
         total_shift += shift;
         for i in 0..n {
-            assert_eq!(v[i], (i + total_shift) % n);
+            assert_eq!(*v.get(i).unwrap(), (i + total_shift) % n);
         }
     }
 }
@@ -1672,10 +1679,10 @@ fn test_rotate_right_random() {
     let mut v: VecDeque<_> = (0..n).collect_deque();
     let mut total_shift = 0;
     for shift in shifts.iter().cloned() {
-        v.rotate_right(shift);
+        v.rotate_right(shift).unwrap();
         total_shift += shift;
         for i in 0..n {
-            assert_eq!(v[(i + total_shift) % n], i);
+            assert_eq!(*v.get((i + total_shift) % n).unwrap(), i);
         }
     }
 }
@@ -1723,9 +1730,9 @@ fn test_try_fold_rotated() {
     let mut v: VecDeque<_> = (0..12).collect_deque();
     for n in 0..10 {
         if n & 1 == 0 {
-            v.rotate_left(n);
+            v.rotate_left(n).unwrap();
         } else {
-            v.rotate_right(n);
+            v.rotate_right(n).unwrap();
         }
         assert_eq!(Ok::<_, ()>(66), v.iter().try_fold(0, |a, b| Ok(a + b)));
     }
@@ -1770,9 +1777,9 @@ fn test_try_rfold_rotated() {
     let mut v: VecDeque<_> = (0..12).collect_deque();
     for n in 0..10 {
         if n & 1 == 0 {
-            v.rotate_left(n);
+            v.rotate_left(n).unwrap();
         } else {
-            v.rotate_right(n);
+            v.rotate_right(n).unwrap();
         }
         assert_eq!(Ok::<_, ()>(66), v.iter().try_rfold(0, |a, b| Ok(a + b)));
     }
@@ -1841,7 +1848,7 @@ fn test_drain_leak() {
     v.push_front(D(0, false)).unwrap();
 
     catch_unwind(AssertUnwindSafe(|| {
-        v.drain(1..=4);
+        v.drain(1..=4).unwrap();
     }))
     .ok();
 
@@ -1950,7 +1957,7 @@ fn test_resize_keeps_reserved_space_from_item() {
     let v = Vec::<i32>::with_capacity(1234);
     let mut d = VecDeque::new_in(A);
     d.resize(1, v).unwrap();
-    assert_eq!(d[0].capacity(), 1234);
+    assert_eq!(d.get(0).unwrap().capacity(), 1234);
 }
 
 #[test]
@@ -1972,7 +1979,7 @@ fn test_collect_from_into_iter_keeps_allocation() {
     let mut v = VecDeque::with_capacity_in(13, A).unwrap();
     v.extend(0..7).unwrap();
     let buf = v.as_slices().0.as_ptr();
-    let last = &v[v.len() - 1] as *const i32;
+    let last = v.get(v.len() - 1).unwrap() as *const i32;
     let mut it = v.into_iter();
     assert_eq!(it.next(), Some(0));
     assert_eq!(it.next(), Some(1));
@@ -1981,7 +1988,7 @@ fn test_collect_from_into_iter_keeps_allocation() {
     fn check(buf: *const i32, last: *const i32, mut v: VecDeque<i32>) {
         assert_eq!(v.capacity(), 13);
         assert_eq!(v.as_slices().0.as_ptr(), buf.wrapping_add(2));
-        assert_eq!(&v[v.len() - 1] as *const _, last);
+        assert_eq!(v.get(v.len() - 1).unwrap() as *const _, last);
 
         assert_eq!(v.as_slices(), ([2, 3, 4, 5, 6].as_slice(), [].as_slice()));
         v.push_front(7).unwrap();
@@ -1998,7 +2005,7 @@ fn test_collect_from_into_iter_keeps_allocation() {
         // Now that we've added things in place of the two that we removed from
         // the front of the iterator, we're back to matching the buffer pointer.
         assert_eq!(v.as_slices().0.as_ptr(), buf);
-        assert_eq!(&v[v.len() - 1] as *const _, last);
+        assert_eq!(v.get(v.len() - 1).unwrap() as *const _, last);
 
         v.push_front(9).unwrap();
         assert_eq!(
@@ -2199,12 +2206,12 @@ fn test_extend_from_within_clone_panic() {
     assert_eq!(v.iter().map(|tr| tr.id).collect::<Vec<_>>(), [0, 1, 2, 3]);
 
     // panic after wrapping
-    v[2].panic = true;
+    v.get_mut(2).unwrap().panic = true;
     catch_unwind(AssertUnwindSafe(|| {
         v.extend_from_within(..).unwrap();
     }))
     .unwrap_err();
-    v[2].panic = false;
+    v.get_mut(2).unwrap().panic = false;
     assert_eq!(
         v.iter().map(|tr| tr.id).collect::<Vec<_>>(),
         [0, 1, 2, 3, 0, 1]
@@ -2219,12 +2226,12 @@ fn test_extend_from_within_clone_panic() {
     assert_eq!(v.iter().map(|tr| tr.id).collect::<Vec<_>>(), [0, 1]);
 
     // panic before wrapping
-    v[1].panic = true;
+    v.get_mut(1).unwrap().panic = true;
     catch_unwind(AssertUnwindSafe(|| {
         v.extend_from_within(..).unwrap();
     }))
     .unwrap_err();
-    v[1].panic = false;
+    v.get_mut(1).unwrap().panic = false;
     assert_eq!(v.iter().map(|tr| tr.id).collect::<Vec<_>>(), [0, 1, 0]);
     // only the first element was cloned
     assert_eq!(clone_counts.each_ref().map(Cell::get), [2, 1, 0, 0]);
@@ -2310,12 +2317,12 @@ fn test_prepend_from_within_clone_panic() {
     assert_eq!(v.iter().map(|tr| tr.id).collect::<Vec<_>>(), [0, 1, 2, 3]);
 
     // panic after wrapping
-    v[1].panic = true;
+    v.get_mut(1).unwrap().panic = true;
     catch_unwind(AssertUnwindSafe(|| {
         v.prepend_from_within(..).unwrap();
     }))
     .unwrap_err();
-    v[1].panic = false;
+    v.get_mut(1).unwrap().panic = false;
     assert_eq!(
         v.iter().map(|tr| tr.id).collect::<Vec<_>>(),
         [2, 3, 0, 1, 2, 3]
@@ -2330,12 +2337,12 @@ fn test_prepend_from_within_clone_panic() {
     assert_eq!(v.iter().map(|tr| tr.id).collect::<Vec<_>>(), [2, 3]);
 
     // panic before wrapping
-    v[0].panic = true;
+    v.get_mut(0).unwrap().panic = true;
     catch_unwind(AssertUnwindSafe(|| {
         v.prepend_from_within(..).unwrap();
     }))
     .unwrap_err();
-    v[0].panic = false;
+    v.get_mut(0).unwrap().panic = false;
     assert_eq!(v.iter().map(|tr| tr.id).collect::<Vec<_>>(), [3, 2, 3]);
     // only the first element was cloned
     assert_eq!(clone_counts.each_ref().map(Cell::get), [0, 0, 1, 2]);
@@ -2454,7 +2461,7 @@ fn test_extend_front_specialization_deque_drain() {
     let mut v1 = VecDeque::with_capacity_in(7, A).unwrap();
 
     let mut v2 = test_deque(false);
-    v1.prepend(v2.drain(..)).unwrap();
+    v1.prepend(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2464,7 +2471,7 @@ fn test_extend_front_specialization_deque_drain() {
 
     let mut v2 = test_deque(false);
     // this should wrap around the physical buffer
-    v1.prepend(v2.drain(..)).unwrap();
+    v1.prepend(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2480,7 +2487,7 @@ fn test_extend_front_specialization_deque_drain() {
     let mut v1 = VecDeque::with_capacity_in(7, A).unwrap();
 
     let mut v2 = test_deque(false);
-    v1.extend_front(v2.drain(..)).unwrap();
+    v1.extend_front(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2490,7 +2497,7 @@ fn test_extend_front_specialization_deque_drain() {
 
     let mut v2 = test_deque(false);
     // this should wrap around the physical buffer
-    v1.extend_front(v2.drain(..)).unwrap();
+    v1.extend_front(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2506,7 +2513,7 @@ fn test_extend_front_specialization_deque_drain() {
     let mut v1 = VecDeque::with_capacity_in(7, A).unwrap();
 
     let mut v2 = test_deque(true);
-    v1.prepend(v2.drain(..)).unwrap();
+    v1.prepend(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2516,7 +2523,7 @@ fn test_extend_front_specialization_deque_drain() {
 
     let mut v2 = test_deque(true);
     // this should wrap around the physical buffer
-    v1.prepend(v2.drain(..)).unwrap();
+    v1.prepend(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2532,7 +2539,7 @@ fn test_extend_front_specialization_deque_drain() {
     let mut v1 = VecDeque::with_capacity_in(7, A).unwrap();
 
     let mut v2 = test_deque(true);
-    v1.extend_front(v2.drain(..)).unwrap();
+    v1.extend_front(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2542,7 +2549,7 @@ fn test_extend_front_specialization_deque_drain() {
 
     let mut v2 = test_deque(true);
     // this should wrap around the physical buffer
-    v1.extend_front(v2.drain(..)).unwrap();
+    v1.extend_front(v2.drain(..).unwrap()).unwrap();
     // drain removes all elements but keeps the buffer
     assert_eq!(v2, []);
     assert!(v2.capacity() >= 4);
@@ -2585,19 +2592,25 @@ fn test_splice_inclusive_range2() {
 }
 
 #[test]
-#[should_panic]
 fn test_splice_out_of_bounds() {
     let mut v = ToDeque::to_deque(vec![1, 2, 3, 4, 5]);
     let a = [10, 11, 12];
-    v.splice(5..6, a).unwrap();
+    assert!(matches!(
+        v.splice(5..6, a),
+        Err(DequeError::Range(RangeError::EndOutOfBounds))
+    ));
+    assert_eq!(v, &[1, 2, 3, 4, 5]);
 }
 
 #[test]
-#[should_panic]
 fn test_splice_inclusive_out_of_bounds() {
     let mut v = ToDeque::to_deque(vec![1, 2, 3, 4, 5]);
     let a = [10, 11, 12];
-    v.splice(5..=5, a).unwrap();
+    assert!(matches!(
+        v.splice(5..=5, a),
+        Err(DequeError::Range(RangeError::EndOutOfBounds))
+    ));
+    assert_eq!(v, &[1, 2, 3, 4, 5]);
 }
 
 #[test]
@@ -2653,34 +2666,34 @@ fn test_splice_wrapping_and_resize() {
 fn truncate_to_range_basic() {
     // no-op
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(..);
+    v.truncate_to_range(..).unwrap();
     assert_eq!(v, [0, 1, 2, 3, 4, 5]);
 
     // clear
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(3..3);
+    v.truncate_to_range(3..3).unwrap();
     assert_eq!(v, [] as [i32; 0]);
 
     // truncate
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(..3);
+    v.truncate_to_range(..3).unwrap();
     assert_eq!(v, [0, 1, 2]);
 
     // truncate front
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(2..);
+    v.truncate_to_range(2..).unwrap();
     assert_eq!(v, [2, 3, 4, 5]);
 
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(2..5);
+    v.truncate_to_range(2..5).unwrap();
     assert_eq!(v, [2, 3, 4]);
 
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(3..=5);
+    v.truncate_to_range(3..=5).unwrap();
     assert_eq!(v, [3, 4, 5]);
 
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(..=3);
+    v.truncate_to_range(..=3).unwrap();
     assert_eq!(v, [0, 1, 2, 3]);
 }
 
@@ -2700,21 +2713,21 @@ fn make_wrapped() -> VecDeque<i32> {
 #[test]
 fn truncate_to_range_kept_in_front() {
     let mut v = make_wrapped();
-    v.truncate_to_range(1..3);
+    v.truncate_to_range(1..3).unwrap();
     assert_eq!(v, [-2, -1]);
 }
 
 #[test]
 fn truncate_to_range_kept_in_back() {
     let mut v = make_wrapped();
-    v.truncate_to_range(4..7);
+    v.truncate_to_range(4..7).unwrap();
     assert_eq!(v, [1, 2, 3]);
 }
 
 #[test]
 fn truncate_to_range_kept_straddles() {
     let mut v = make_wrapped();
-    v.truncate_to_range(1..6);
+    v.truncate_to_range(1..6).unwrap();
     assert_eq!(v, [-2, -1, 0, 1, 2]);
 }
 
@@ -2733,7 +2746,7 @@ fn truncate_to_range_leak() {
     q.push_front(D(false)).unwrap();
     q.push_front(D(false)).unwrap();
 
-    catch_unwind(AssertUnwindSafe(|| q.truncate_to_range(4..7))).ok();
+    catch_unwind(AssertUnwindSafe(|| q.truncate_to_range(4..7).unwrap())).ok();
 
     assert_eq!(DROPS.get(), 5);
 }
@@ -2752,38 +2765,42 @@ fn truncate_to_range_calls_drop() {
     }
 
     let mut deque: VecDeque<_> = (0..12).map(Foo).collect_deque();
-    deque.truncate_to_range(1..5);
+    deque.truncate_to_range(1..5).unwrap();
     assert!(deque.iter().map(|x| x.0).eq([1, 2, 3, 4]));
     assert_eq!(8, DROPPED.load(Ordering::Relaxed));
 }
 
 #[test]
-#[should_panic]
 fn truncate_to_range_start_greater_than_end() {
     let mut v: VecDeque<_> = (0..6).collect_deque();
     #[allow(clippy::reversed_empty_ranges)]
-    v.truncate_to_range(4..2);
+    let result = v.truncate_to_range(4..2);
+    assert_eq!(result, Err(RangeError::StartGreaterThanEnd));
+    assert_eq!(v, [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]
-#[should_panic]
 fn truncate_to_range_end_past_len() {
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(2..7);
+    assert_eq!(v.truncate_to_range(2..7), Err(RangeError::EndOutOfBounds));
+    assert_eq!(v, [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]
-#[should_panic]
 fn truncate_to_range_start_past_len() {
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(7..8);
+    assert_eq!(v.truncate_to_range(7..8), Err(RangeError::EndOutOfBounds));
+    assert_eq!(v, [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]
-#[should_panic]
 fn truncate_to_range_inclusive_end_overflow() {
     let mut v: VecDeque<_> = (0..6).collect_deque();
-    v.truncate_to_range(0..=usize::MAX);
+    assert_eq!(
+        v.truncate_to_range(0..=usize::MAX),
+        Err(RangeError::Overflow)
+    );
+    assert_eq!(v, [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]
@@ -2803,7 +2820,7 @@ fn test_swap_front_back_remove() {
             };
             for head_pos in 0..usable_cap {
                 tester.clear();
-                tester.__set_head_for_test(head_pos);
+                tester.__set_head_for_test(head_pos).unwrap();
                 if back {
                     for i in 0..len * 2 {
                         tester.push_front(i).unwrap();
@@ -2849,7 +2866,7 @@ fn test_insert() {
         for head_pos in 0..cap {
             for to_insert in 0..len {
                 tester.clear();
-                tester.__set_head_for_test(head_pos);
+                tester.__set_head_for_test(head_pos).unwrap();
                 for i in 0..len {
                     if i != to_insert {
                         tester.push_back(i).unwrap();
@@ -2926,28 +2943,29 @@ fn test_swap_inline() {
 
     assert_eq!(tester, [1, 2, 3]);
 
-    tester.swap(0, 0);
+    tester.swap(0, 0).unwrap();
     assert_eq!(tester, [1, 2, 3]);
-    tester.swap(0, 1);
+    tester.swap(0, 1).unwrap();
     assert_eq!(tester, [2, 1, 3]);
-    tester.swap(2, 1);
+    tester.swap(2, 1).unwrap();
     assert_eq!(tester, [2, 3, 1]);
-    tester.swap(1, 2);
+    tester.swap(1, 2).unwrap();
     assert_eq!(tester, [2, 1, 3]);
-    tester.swap(0, 2);
+    tester.swap(0, 2).unwrap();
     assert_eq!(tester, [3, 1, 2]);
-    tester.swap(2, 2);
+    tester.swap(2, 2).unwrap();
     assert_eq!(tester, [3, 1, 2]);
 }
 
 #[test]
-#[should_panic = "assertion failed: j < self.len()"]
 fn test_swap_panic() {
     let mut tester = VecDeque::new_in(A);
     tester.push_back(1).unwrap();
     tester.push_back(2).unwrap();
     tester.push_back(3).unwrap();
-    tester.swap(2, 3);
+    assert_eq!(tester.swap(2, 3), Err(IndexError::OutOfBounds));
+    assert_eq!(tester.swap(3, 2), Err(IndexError::OutOfBounds));
+    assert_eq!(tester, [1, 2, 3]);
 }
 
 #[test]
@@ -3026,40 +3044,46 @@ fn test_rotate_left_right() {
 
     assert_eq!(tester.len(), 10);
 
-    tester.rotate_left(0);
+    tester.rotate_left(0).unwrap();
     assert_eq!(tester, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
-    tester.rotate_right(0);
+    tester.rotate_right(0).unwrap();
     assert_eq!(tester, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
-    tester.rotate_left(3);
+    tester.rotate_left(3).unwrap();
     assert_eq!(tester, [4, 5, 6, 7, 8, 9, 10, 1, 2, 3]);
 
-    tester.rotate_right(5);
+    tester.rotate_right(5).unwrap();
     assert_eq!(tester, [9, 10, 1, 2, 3, 4, 5, 6, 7, 8]);
 
-    tester.rotate_left(tester.len());
+    tester.rotate_left(tester.len()).unwrap();
     assert_eq!(tester, [9, 10, 1, 2, 3, 4, 5, 6, 7, 8]);
 
-    tester.rotate_right(tester.len());
+    tester.rotate_right(tester.len()).unwrap();
     assert_eq!(tester, [9, 10, 1, 2, 3, 4, 5, 6, 7, 8]);
 
-    tester.rotate_left(1);
+    tester.rotate_left(1).unwrap();
     assert_eq!(tester, [10, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }
 
 #[test]
-#[should_panic = "assertion failed: n <= self.len()"]
 fn test_rotate_left_panic() {
     let mut tester: VecDeque<_> = (1..=10).collect_deque();
-    tester.rotate_left(tester.len() + 1);
+    assert_eq!(
+        tester.rotate_left(tester.len() + 1),
+        Err(IndexError::OutOfBounds)
+    );
+    assert_eq!(tester, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 }
 
 #[test]
-#[should_panic = "assertion failed: n <= self.len()"]
 fn test_rotate_right_panic() {
     let mut tester: VecDeque<_> = (1..=10).collect_deque();
-    tester.rotate_right(tester.len() + 1);
+    assert_eq!(
+        tester.rotate_right(tester.len() + 1),
+        Err(IndexError::OutOfBounds)
+    );
+    assert_eq!(tester, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 }
 
 #[test]
@@ -3363,7 +3387,7 @@ fn test_remove() {
         for head_pos in 0..cap {
             for to_remove in 0..=len {
                 tester.clear();
-                tester.__set_head_for_test(head_pos);
+                tester.__set_head_for_test(head_pos).unwrap();
                 for i in 0..len {
                     if i == to_remove {
                         tester.push_back(1234).unwrap();
@@ -3393,13 +3417,14 @@ fn test_range() {
             for start in 0..=len {
                 for end in start..=len {
                     tester.clear();
-                    tester.__set_head_for_test(head);
+                    tester.__set_head_for_test(head).unwrap();
                     for i in 0..len {
                         tester.push_back(i).unwrap();
                     }
 
                     // Check that we iterate over the correct values
-                    let range: VecDeque<_> = tester.range(start..end).copied().collect_deque();
+                    let range: VecDeque<_> =
+                        tester.range(start..end).unwrap().copied().collect_deque();
                     let expected: VecDeque<_> = (start..end).collect_deque();
                     assert_eq!(range, expected);
                 }
@@ -3418,7 +3443,7 @@ fn test_range_mut() {
             for start in 0..=len {
                 for end in start..=len {
                     tester.clear();
-                    tester.__set_head_for_test(head);
+                    tester.__set_head_for_test(head).unwrap();
                     for i in 0..len {
                         tester.push_back(i).unwrap();
                     }
@@ -3427,8 +3452,11 @@ fn test_range_mut() {
                     let len_was = tester.len();
 
                     // Check that we iterate over the correct values
-                    let range: VecDeque<_> =
-                        tester.range_mut(start..end).map(|v| *v).collect_deque();
+                    let range: VecDeque<_> = tester
+                        .range_mut(start..end)
+                        .unwrap()
+                        .map(|v| *v)
+                        .collect_deque();
                     let expected: VecDeque<_> = (start..end).collect_deque();
                     assert_eq!(range, expected);
 
@@ -3453,13 +3481,16 @@ fn test_drain_inline() {
             for drain_start in 0..=len {
                 for drain_end in drain_start..=len {
                     tester.clear();
-                    tester.__set_head_for_test(head);
+                    tester.__set_head_for_test(head).unwrap();
                     for i in 0..len {
                         tester.push_back(i).unwrap();
                     }
 
                     // Check that we drain the correct values
-                    let drained: VecDeque<_> = tester.drain(drain_start..drain_end).collect_deque();
+                    let drained: VecDeque<_> = tester
+                        .drain(drain_start..drain_end)
+                        .unwrap()
+                        .collect_deque();
                     let drained_expected: VecDeque<_> = (drain_start..drain_end).collect_deque();
                     assert_eq!(drained, drained_expected);
 
@@ -3510,7 +3541,7 @@ fn test_shrink_to() {
                 assert_eq!(deque.capacity(), cap);
 
                 // we can let the head point anywhere in the buffer since the deque is empty.
-                deque.__set_head_for_test(head);
+                deque.__set_head_for_test(head).unwrap();
                 deque.extend(1..=len).unwrap();
 
                 deque.shrink_to(target_cap).unwrap();
@@ -3540,7 +3571,7 @@ fn test_shrink_to_fit() {
         for head_pos in 0..=max_cap {
             tester.reserve(head_pos).unwrap();
             tester.clear();
-            tester.__set_head_for_test(head_pos);
+            tester.__set_head_for_test(head_pos).unwrap();
             tester.reserve(63).unwrap();
             for i in 0..len {
                 tester.push_back(i).unwrap();
@@ -3577,7 +3608,7 @@ fn test_split_off() {
 
             for head_pos in 0..cap {
                 tester.clear();
-                tester.__set_head_for_test(head_pos);
+                tester.__set_head_for_test(head_pos).unwrap();
                 for i in 0..len {
                     tester.push_back(i).unwrap();
                 }
@@ -3663,8 +3694,8 @@ fn test_extend_impl(trusted_len: bool) {
         }
 
         fn drain<R: RangeBounds<usize> + Clone>(&mut self, range: R) {
-            self.test.drain(range.clone());
-            self.expected.drain(range);
+            self.test.drain(range.clone()).unwrap();
+            self.expected.drain(range).unwrap();
 
             assert_eq!(self.test, self.expected);
         }
@@ -3714,7 +3745,7 @@ fn test_from_array() {
         let deq: VecDeque<_> = array.to_deque();
 
         for i in 0..N {
-            assert_eq!(deq[i], i);
+            assert_eq!(*deq.get(i).unwrap(), i);
         }
 
         assert_eq!(deq.len(), N);
@@ -3894,7 +3925,7 @@ fn issue_80303() {
 #[test]
 fn extract_if_test() {
     let mut m: VecDeque<u32> = ToDeque::to_deque([1, 2, 3, 4, 5, 6]);
-    let deleted = m.extract_if(.., |v| *v < 4).collect::<Vec<_>>();
+    let deleted = m.extract_if(.., |v| *v < 4).unwrap().collect::<Vec<_>>();
 
     assert_eq!(deleted, &[1, 2, 3]);
     assert_eq!(m, &[4, 5, 6]);
@@ -3903,7 +3934,7 @@ fn extract_if_test() {
 #[test]
 fn drain_to_empty_test() {
     let mut m: VecDeque<u32> = ToDeque::to_deque([1, 2, 3, 4, 5, 6]);
-    let deleted = m.extract_if(.., |_| true).collect::<Vec<_>>();
+    let deleted = m.extract_if(.., |_| true).unwrap().collect::<Vec<_>>();
 
     assert_eq!(deleted, &[1, 2, 3, 4, 5, 6]);
     assert_eq!(m, &[]);
@@ -3914,7 +3945,7 @@ fn extract_if_empty() {
     let mut list: VecDeque<i32> = VecDeque::new_in(A);
 
     {
-        let mut iter = list.extract_if(.., |_| true);
+        let mut iter = list.extract_if(.., |_| true).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(0)));
         assert_eq!(iter.next(), None);
         assert_eq!(iter.size_hint(), (0, Some(0)));
@@ -3933,7 +3964,7 @@ fn extract_if_zst() {
     let mut count = 0;
 
     {
-        let mut iter = list.extract_if(.., |_| true);
+        let mut iter = list.extract_if(.., |_| true).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(initial_len)));
         while let Some(_) = iter.next() {
             count += 1;
@@ -3957,7 +3988,7 @@ fn extract_if_false() {
     let mut count = 0;
 
     {
-        let mut iter = list.extract_if(.., |_| false);
+        let mut iter = list.extract_if(.., |_| false).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(initial_len)));
         for _ in iter.by_ref() {
             count += 1;
@@ -3983,7 +4014,7 @@ fn extract_if_true() {
     let mut count = 0;
 
     {
-        let mut iter = list.extract_if(.., |_| true);
+        let mut iter = list.extract_if(.., |_| true).unwrap();
         assert_eq!(iter.size_hint(), (0, Some(initial_len)));
         while let Some(_) = iter.next() {
             count += 1;
@@ -4006,7 +4037,7 @@ fn extract_if_non_contiguous() {
     ]
     .into_iter()
     .collect_deque();
-    list.rotate_left(3);
+    list.rotate_left(3).unwrap();
 
     assert!(!list.as_slices().1.is_empty());
     assert_eq!(
@@ -4017,7 +4048,10 @@ fn extract_if_non_contiguous() {
         ]
     );
 
-    let removed = list.extract_if(.., |x| *x % 2 == 0).collect::<Vec<_>>();
+    let removed = list
+        .extract_if(.., |x| *x % 2 == 0)
+        .unwrap()
+        .collect::<Vec<_>>();
     assert_eq!(removed.len(), 10);
     assert_eq!(removed, vec![6, 18, 20, 22, 24, 26, 34, 36, 2, 4]);
 
@@ -4039,7 +4073,10 @@ fn extract_if_complex() {
         .into_iter()
         .collect_deque();
 
-        let removed = list.extract_if(.., |x| *x % 2 == 0).collect::<Vec<_>>();
+        let removed = list
+            .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
+            .collect::<Vec<_>>();
         assert_eq!(removed.len(), 10);
         assert_eq!(removed, vec![2, 4, 6, 18, 20, 22, 24, 26, 34, 36]);
 
@@ -4058,7 +4095,10 @@ fn extract_if_complex() {
         .into_iter()
         .collect_deque();
 
-        let removed = list.extract_if(.., |x| *x % 2 == 0).collect::<Vec<_>>();
+        let removed = list
+            .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
+            .collect::<Vec<_>>();
         assert_eq!(removed.len(), 10);
         assert_eq!(removed, vec![2, 4, 6, 18, 20, 22, 24, 26, 34, 36]);
 
@@ -4077,7 +4117,10 @@ fn extract_if_complex() {
         .into_iter()
         .collect_deque();
 
-        let removed = list.extract_if(.., |x| *x % 2 == 0).collect::<Vec<_>>();
+        let removed = list
+            .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
+            .collect::<Vec<_>>();
         assert_eq!(removed.len(), 10);
         assert_eq!(removed, vec![2, 4, 6, 18, 20, 22, 24, 26, 34, 36]);
 
@@ -4096,7 +4139,10 @@ fn extract_if_complex() {
         .into_iter()
         .collect_deque();
 
-        let removed = list.extract_if(.., |x| *x % 2 == 0).collect::<Vec<_>>();
+        let removed = list
+            .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
+            .collect::<Vec<_>>();
         assert_eq!(removed.len(), 10);
         assert_eq!(removed, vec![2, 4, 6, 8, 10, 12, 14, 16, 18, 20]);
 
@@ -4115,7 +4161,10 @@ fn extract_if_complex() {
         .into_iter()
         .collect_deque();
 
-        let removed = list.extract_if(.., |x| *x % 2 == 0).collect::<Vec<_>>();
+        let removed = list
+            .extract_if(.., |x| *x % 2 == 0)
+            .unwrap()
+            .collect::<Vec<_>>();
         assert_eq!(removed.len(), 10);
         assert_eq!(removed, vec![2, 4, 6, 8, 10, 12, 14, 16, 18, 20]);
 
@@ -4149,7 +4198,7 @@ fn extract_if_drop_panic_leak() {
     q.push_front(d0.spawn(Panic::Never)).unwrap();
 
     catch_unwind(AssertUnwindSafe(|| {
-        q.extract_if(.., |_| true).for_each(drop)
+        q.extract_if(.., |_| true).unwrap().for_each(drop)
     }))
     .unwrap_err();
 
@@ -4187,6 +4236,7 @@ fn extract_if_pred_panic_leak() {
 
     _ = catch_unwind(AssertUnwindSafe(|| {
         q.extract_if(.., |item| if item.0 >= 2 { panic!() } else { true })
+            .unwrap()
             .for_each(drop)
     }));
 
