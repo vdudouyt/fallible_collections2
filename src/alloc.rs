@@ -39,6 +39,17 @@ impl Alloc {
 
     /// Build a custom allocator from the `ares_library_init_mem` callbacks.
     ///
+    /// # Contract
+    ///
+    /// `malloc` and `realloc` are trusted to behave like their C namesakes.
+    /// In particular, every pointer they return (non-null) must be **aligned
+    /// to at least `align_of::<libc::max_align_t>()`** (16 on most 64-bit
+    /// targets, 8 on most 32-bit ones) and valid for the requested size. This
+    /// crate's *safe* collection code assumes that guarantee: a custom
+    /// allocator returning under-aligned pointers would turn plain
+    /// `Vec<u64>::push` into a misaligned (undefined) access. The alignment
+    /// is checked with `debug_assert!` in debug builds.
+    ///
     /// In a real implementation, missing `realloc` must NOT silently keep
     /// `libc::realloc`: libc's realloc may not be valid for a pointer returned
     /// by a custom `malloc`. Either require all three callbacks, or provide a
@@ -57,9 +68,18 @@ impl Alloc {
     /// # Safety
     ///
     /// `size` must be non-zero. The returned pointer is either null or points
-    /// to at least `size` accessible bytes; the caller must check for null.
+    /// to at least `size` accessible bytes **aligned to
+    /// `align_of::<libc::max_align_t>()`** (see [`Alloc::new`]); the caller
+    /// must check for null.
     pub unsafe fn alloc(&self, size: usize) -> *mut c_void {
-        unsafe { (self.malloc)(size) }
+        let raw = unsafe { (self.malloc)(size) };
+        // Miri's C heap intentionally returns under-aligned pointers for
+        // small sizes to stress code, so the contract check only runs
+        // outside the interpreter.
+        if !cfg!(miri) {
+            debug_assert!(raw.is_null() || raw.addr() % MALLOC_ALIGN == 0);
+        }
+        raw
     }
 
     /// Raw reallocation.
@@ -68,9 +88,15 @@ impl Alloc {
     ///
     /// `ptr` must have been returned by this allocator's `malloc`/`realloc`
     /// (or be null) and `size` must be non-zero. On failure the original
-    /// allocation is left untouched and null is returned.
+    /// allocation is left untouched and null is returned. A non-null result
+    /// must be aligned to `align_of::<libc::max_align_t>()`, like `malloc`.
     pub unsafe fn realloc(&self, ptr: *mut c_void, size: usize) -> *mut c_void {
-        unsafe { (self.realloc)(ptr, size) }
+        let raw = unsafe { (self.realloc)(ptr, size) };
+        // See `alloc` for why the contract check is skipped under Miri.
+        if !cfg!(miri) {
+            debug_assert!(raw.is_null() || raw.addr() % MALLOC_ALIGN == 0);
+        }
+        raw
     }
 
     /// Raw free. NULL is a no-op, matching C `free`.
@@ -84,9 +110,15 @@ impl Alloc {
         }
     }
 
-    pub fn malloc_fn(&self) -> MallocFn { self.malloc }
-    pub fn realloc_fn(&self) -> ReallocFn { self.realloc }
-    pub fn free_fn(&self) -> FreeFn { self.free }
+    pub fn malloc_fn(&self) -> MallocFn {
+        self.malloc
+    }
+    pub fn realloc_fn(&self) -> ReallocFn {
+        self.realloc
+    }
+    pub fn free_fn(&self) -> FreeFn {
+        self.free
+    }
 
     /// Deallocate a pointer produced by [`Allocator::allocate`](allocator_api2::alloc::Allocator::allocate)
     /// using its original layout. Needed when ownership metadata travels with
@@ -155,11 +187,28 @@ unsafe impl Allocator for Alloc {
         if base.is_null() {
             return Err(AllocError);
         }
-
-        let base_addr = base as usize;
-        let start = base_addr + HEADER + layout.align() - 1;
-        let data_addr = start & !(layout.align() - 1);
-        let data = data_addr as *mut u8;
+        let base_ptr = base.cast::<u8>();
+        let base_addr = base_ptr as usize;
+        // A `malloc` result beyond `isize::MAX` cannot be dereferenced anyway;
+        // free it and report failure instead of risking wrapped arithmetic.
+        let data_addr = if base_addr > isize::MAX as usize {
+            None
+        } else {
+            base_addr
+                .checked_add(HEADER)
+                .and_then(|n| n.checked_add(layout.align() - 1))
+                .map(|n| n & !(layout.align() - 1))
+        };
+        let Some(data_addr) = data_addr else {
+            // SAFETY: `base` is a live allocation from this allocator.
+            unsafe { self.dealloc(base) };
+            return Err(AllocError);
+        };
+        // Align by pointer arithmetic so the resulting pointer keeps the
+        // provenance of `base`.
+        // SAFETY: `data_addr - base_addr <= HEADER + align - 1`, which is
+        // covered by `total`.
+        let data = unsafe { base_ptr.add(data_addr - base_addr) };
 
         // SAFETY: `data - HEADER >= base` and the write is unaligned-safe.
         unsafe {

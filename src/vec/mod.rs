@@ -915,10 +915,11 @@ impl<T> Vec<T> {
     /// Creates a splicing iterator that replaces the specified range with the
     /// given iterator.
     ///
-    /// Capacity is reserved for the replacement iterator's upper size hint (or
-    /// lower hint when there is no upper bound). If the iterator yields more
-    /// than promised and the vector cannot grow while the guard is dropped, the
-    /// remaining replacement elements are dropped.
+    /// Capacity is reserved for the replacement iterator's lower size hint
+    /// only (the upper bound is not a guarantee and is treated as untrusted).
+    /// If the iterator yields more than promised and the vector cannot grow
+    /// while the guard is dropped, the remaining replacement elements are
+    /// dropped.
     ///
     /// # Errors
     ///
@@ -938,9 +939,15 @@ impl<T> Vec<T> {
         let removed = end - start;
 
         let replace_with = replace_with.into_iter();
-        let (lower, upper) = replace_with.size_hint();
-        // Current capacity already covers the elements about to be removed.
-        self.reserve(upper.unwrap_or(lower).saturating_sub(removed))?;
+        let (lower, _upper) = replace_with.size_hint();
+        // Reserve from the iterator's *lower* size-hint bound only. The upper
+        // bound is not a guarantee (unlike the lower bound, which is, exactly
+        // as `Vec::from_iter` and `Extend` already rely on) and must be
+        // treated as untrusted: an iterator reporting a huge upper bound
+        // would otherwise turn `splice` into a spurious allocation failure.
+        // Extra elements beyond the hint are accommodated fallibly by
+        // `Splice::drop`.
+        self.reserve(lower.saturating_sub(removed))?;
 
         Ok(Splice {
             // SAFETY: `start..end` was checked against `len` above.

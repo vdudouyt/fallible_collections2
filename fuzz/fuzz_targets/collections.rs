@@ -94,7 +94,7 @@ fuzz_target!(|data: &[u8]| {
                 if !deque.is_empty() {
                     let start = (arg as usize) % (deque.len() + 1);
                     let end = start + ((val as usize) % (deque.len() - start + 1));
-                    let drained = deque.drain(start..end).count();
+                    let drained = deque.drain(start..end).unwrap().count();
                     assert_eq!(drained, end - start);
                 }
             }

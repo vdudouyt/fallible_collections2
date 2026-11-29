@@ -1171,10 +1171,11 @@ impl<T> VecDeque<T> {
     /// deque with the given `replace_with` iterator and yields the removed
     /// items.
     ///
-    /// Capacity is reserved for the replacement iterator's upper size hint (or
-    /// lower hint when there is no upper bound). If the iterator yields more
-    /// than promised and the deque cannot grow while the guard is dropped, the
-    /// remaining replacement elements are dropped.
+    /// Capacity is reserved for the replacement iterator's lower size hint
+    /// only (the upper bound is not a guarantee and is treated as untrusted).
+    /// If the iterator yields more than promised and the deque cannot grow
+    /// while the guard is dropped, the remaining replacement elements are
+    /// dropped.
     ///
     /// Returns [`Error::Range`] if the range is invalid and
     /// [`Error::Reserve`] if the required capacity cannot be allocated.
@@ -1191,9 +1192,13 @@ impl<T> VecDeque<T> {
         let removed = end - start;
 
         let replace_with = replace_with.into_iter();
-        let (lower, upper) = replace_with.size_hint();
+        let (lower, _upper) = replace_with.size_hint();
+        // Reserve from the iterator's *lower* size-hint bound only: the upper
+        // bound is not a guarantee and must be treated as untrusted, or a
+        // lying hint would cause a spurious allocation failure. Elements
+        // beyond the hint grow the deque fallibly in `Splice::drop`.
         // Current capacity already covers the elements about to be removed.
-        self.reserve(upper.unwrap_or(lower).saturating_sub(removed))?;
+        self.reserve(lower.saturating_sub(removed))?;
 
         // SAFETY: `start..end` is a valid range within the deque.
         let drain = unsafe { Drain::new(self, start, removed) };

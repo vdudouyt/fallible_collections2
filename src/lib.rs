@@ -4,6 +4,16 @@
 //! [`Result<_, ReserveError>`] instead of aborting or panicking on allocation
 //! failure. Fallible operations keep the standard library name (no `try_`
 //! prefix), and there are no `new()` constructors -- only `new_in(allocator)`.
+//!
+//! # Allocator contract
+//!
+//! The custom [`Alloc`] is a C-style `malloc`/`realloc`/`free` callback set.
+//! Safe code in this crate assumes every non-null pointer returned by those
+//! callbacks is aligned to at least `align_of::<libc::max_align_t>()` and
+//! valid for the requested size (exactly what C `malloc` guarantees). A
+//! custom allocator that violates this turns fully safe code (e.g.
+//! `Vec<u64>::push`) into undefined behavior; see [`Alloc::new`] for details.
+//! The contract is checked with `debug_assert!` in debug builds.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]

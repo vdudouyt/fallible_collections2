@@ -96,6 +96,10 @@ jobs:
           --test os_string
           --test cow
           --test binary_heap
+          --test vec
+          --test hash_map
+          --test hash_set
+          --test audit_poc
 
   hashbrown:
     runs-on: ubuntu-latest

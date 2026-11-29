@@ -84,6 +84,20 @@ impl core::hash::Hasher for DefaultHasher {
 ///
 /// It is a thin wrapper around [`DefaultHashBuilder`] that additionally
 /// provides the familiar [`RandomState::new`] constructor.
+///
+/// # Hash-flooding (HashDoS)
+///
+/// Unlike `std::hash::RandomState` (SipHash-1-3 with OS entropy), the
+/// underlying foldhash seed is derived without an OS entropy source, so on a
+/// `no_std` target without address-space randomization it can be **fully
+/// deterministic for a given binary**. An attacker who can observe hash values
+/// (or guess the seed) and controls map keys can then engineer hash
+/// collisions, degrading lookups to O(n²) probing — a denial-of-service
+/// vector, though not a memory-safety issue.
+///
+/// When keys are attacker-controlled and the target lacks ASLR, prefer an
+/// explicitly keyed hasher, e.g. `HashMap<K, V, BuildHasherDefault<SipHasher>>`
+/// from `core::hash` or another keyed `BuildHasher` of your choice.
 #[derive(Clone, Debug, Default)]
 pub struct RandomState(DefaultHashBuilder);
 

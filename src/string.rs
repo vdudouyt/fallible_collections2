@@ -554,14 +554,48 @@ impl String {
     /// Removes all non-overlapping matches of `pat`.
     ///
     /// This does not allocate, so it cannot fail.
+    ///
+    /// [`Pattern`] is a safe trait implemented by arbitrary user code. Its
+    /// output is validated before use: a match that is out of bounds, not on
+    /// char boundaries, or has `start > end` ends the removal instead of
+    /// corrupting the string (which would break the UTF-8 invariant of every
+    /// later `&str` view).
     pub fn remove_matches<P: Pattern>(&mut self, pat: P) {
+        /// Returns the still-untouched suffix `[read, len)` as a `&str`.
+        ///
+        /// SAFETY: `read` must be a char boundary of the original string and
+        /// `read <= len`. The compaction loop only ever writes to positions
+        /// below the current `read`, so this suffix still holds the original
+        /// bytes and is valid UTF-8.
+        unsafe fn tail_str(vec: &Vec<u8>, read: usize, len: usize) -> &str {
+            // SAFETY: the caller guarantees the suffix is valid UTF-8.
+            unsafe {
+                str::from_utf8_unchecked(core::slice::from_raw_parts(
+                    vec.as_ptr().add(read),
+                    len - read,
+                ))
+            }
+        }
+
         let len = self.len();
         let mut read = 0;
         let mut write = 0;
         loop {
-            let found = match self.as_str().get(read..) {
-                Some(haystack) => pat.find_in(haystack),
-                None => None,
+            // SAFETY: `read` starts at 0 (a boundary) and is only advanced by
+            // validated boundaries and whole chars; the suffix is untouched.
+            let tail = unsafe { tail_str(&self.vec, read, len) };
+            let found = match pat.find_in(tail) {
+                Some((rel_start, rel_end))
+                    if rel_start <= rel_end
+                        && rel_end <= tail.len()
+                        && tail.is_char_boundary(rel_start)
+                        && tail.is_char_boundary(rel_end) =>
+                {
+                    Some((rel_start, rel_end))
+                }
+                // A misbehaving `Pattern` implementation: stop instead of
+                // using the offsets.
+                _ => None,
             };
             let Some((rel_start, rel_end)) = found else {
                 break;
@@ -577,7 +611,8 @@ impl String {
                 // Zero-width match: retain one character and move past it so
                 // that empty patterns terminate. This matches std's
                 // `remove_matches("")`, which leaves the string unchanged.
-                let ch_len = match self.as_str().get(read..).and_then(|s| s.chars().next()) {
+                // SAFETY: `read` is a boundary and the suffix is untouched.
+                let ch_len = match unsafe { tail_str(&self.vec, read, len) }.chars().next() {
                     Some(ch) => ch.len_utf8(),
                     None => break,
                 };

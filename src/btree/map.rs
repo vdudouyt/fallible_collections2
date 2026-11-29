@@ -427,7 +427,21 @@ impl<K: Ord, V> BTreeMap<K, V> {
         let iter = old.into_iter();
         if iter.len() != 0 {
             let mut root = Root::new(alloc)?;
-            root.bulk_push(iter, &mut self.length, alloc)?;
+            // Like `bulk_build_from_sorted_iter`: on failure, wrap the
+            // partially built tree in a `BTreeMap` so it is dropped (the
+            // elements moved out of `iter` run their destructors and the
+            // nodes are freed), and reset `length`, which `bulk_push`
+            // increments as elements are moved.
+            if let Err(e) = root.bulk_push(iter, &mut self.length, alloc) {
+                drop(BTreeMap {
+                    root: Some(root),
+                    length: self.length,
+                    alloc,
+                    _marker: PhantomData,
+                });
+                self.length = 0;
+                return Err(e);
+            }
             self.root = Some(root);
         }
         Ok(())

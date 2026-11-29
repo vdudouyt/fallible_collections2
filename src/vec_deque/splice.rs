@@ -1,14 +1,15 @@
 use super::Drain;
 use crate::raw_vec::ReserveError;
+use crate::vec::Vec;
 
 /// A splicing iterator for `VecDeque`.
 ///
 /// This struct is created by [`VecDeque::splice`](super::VecDeque::splice).
 ///
-/// `splice` reserves capacity for the replacement iterator's upper size hint
-/// (or lower hint if there is no upper bound) before returning. If the iterator
-/// yields more than promised and the deque cannot grow while the guard is
-/// dropped, the remaining replacement elements are dropped.
+/// `splice` reserves capacity for the replacement iterator's lower size-hint
+/// bound before returning. If the iterator yields more than promised and the
+/// deque cannot grow while the guard is dropped, the remaining replacement
+/// elements are dropped.
 pub struct Splice<'a, I: Iterator + 'a> {
     pub(super) drain: Drain<'a, I::Item>,
     pub(super) replace_with: I,
@@ -62,17 +63,40 @@ impl<I: Iterator> Drop for Splice<'_, I> {
                 return;
             }
 
-            // There may be more elements. Fill one slot at a time, growing the
-            // deque as needed. `move_tail` is fallible; if it fails during
-            // drop, the remaining replacement elements are discarded.
-            loop {
-                if self.drain.move_tail(1).is_err() {
+            // There may be more elements. Use the trusted lower size-hint
+            // bound as an estimate; over-estimating is harmless because
+            // `Drain::drop` moves the tail back over any unfilled gap.
+            // `move_tail` is fallible; if it fails during drop, the remaining
+            // replacement elements are discarded.
+            let (lower_bound, _upper_bound) = self.replace_with.size_hint();
+            if lower_bound > 0 {
+                if self.drain.move_tail(lower_bound).is_err() {
                     self.replace_with.by_ref().for_each(drop);
-                    break;
+                    return;
                 }
                 if !self.drain.fill(&mut self.replace_with) {
-                    break;
+                    return;
                 }
+            }
+
+            // Collect any remaining elements, then move the tail once by the
+            // exact count. The batched tail moves keep the number of element
+            // copies linear (std's algorithm) instead of quadratic.
+            let alloc = self.drain.deque.as_mut().allocator();
+            let collected = match Vec::from_iter_in(self.replace_with.by_ref(), alloc) {
+                Ok(collected) => collected,
+                Err(_) => return,
+            };
+            let mut collected = collected.into_iter();
+            // Now we have an exact count.
+            if collected.len() > 0 {
+                if self.drain.move_tail(collected.len()).is_err() {
+                    // The collected elements are dropped by `collected`.
+                    return;
+                }
+                let filled = self.drain.fill(&mut collected);
+                debug_assert!(filled);
+                debug_assert_eq!(collected.len(), 0);
             }
         }
         // Let `Drain::drop` move the tail back if necessary and restore

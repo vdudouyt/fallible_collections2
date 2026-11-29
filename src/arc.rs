@@ -547,7 +547,30 @@ impl<T> Arc<[T]> {
             let guard = StrongGuard {
                 strong: this.counts().strong,
             };
-            let new = Arc::<[T]>::from_slice_in(this, this.alloc)?;
+            // See the sized `make_mut`: move (do not clone) the payload into
+            // a fresh allocation; the old allocation is freed by the last
+            // `Weak` without dropping the elements, which is only correct
+            // after a bytewise move.
+            let len = (**this).len();
+            // SAFETY: `len` elements are allocated for the payload.
+            let (inner, data) = unsafe { allocate_slice::<T>(len, this.alloc)? };
+            // SAFETY: the old payload is valid for reads of `len` elements
+            // and the new allocation for writes; the source bytes become
+            // moved-out and are never dropped.
+            let new = unsafe {
+                ptr::copy_nonoverlapping(
+                    this.data.as_ptr().cast::<u8>(),
+                    data.as_ptr().cast::<u8>(),
+                    // `allocate_slice` already computed `Layout::array::<T>(len)`
+                    // successfully, so the byte length cannot overflow.
+                    size_of::<T>().wrapping_mul(len),
+                );
+                Arc {
+                    inner,
+                    data,
+                    alloc: this.alloc,
+                }
+            };
             mem::forget(guard);
             let _weak = Weak {
                 inner: Some(this.inner),
@@ -591,7 +614,31 @@ impl Arc<str> {
             let guard = StrongGuard {
                 strong: this.counts().strong,
             };
-            let new = Arc::<str>::from_str_in(this, this.alloc)?;
+            // See the sized `make_mut`: move (do not clone) the payload into
+            // a fresh allocation; the old allocation is freed by the last
+            // `Weak` without dropping anything, which is only correct after
+            // a bytewise move.
+            let len = (**this).len();
+            // SAFETY: `str` has the layout of `[u8]` of the same length.
+            let (inner, data) = unsafe { allocate_slice::<u8>(len, this.alloc)? };
+            // SAFETY: the old payload is valid for reads of `len` bytes and
+            // the new allocation for writes; the source bytes become
+            // moved-out and are never dropped.
+            let new = unsafe {
+                ptr::copy_nonoverlapping(
+                    this.data.as_ptr().cast::<u8>(),
+                    data.as_ptr().cast::<u8>(),
+                    len,
+                );
+                // SAFETY: `str` and `[u8]` share the same metadata layout, so
+                // the fat-pointer cast preserves the length.
+                let data = NonNull::new_unchecked(data.as_ptr() as *mut str);
+                Arc {
+                    inner,
+                    data,
+                    alloc: this.alloc,
+                }
+            };
             mem::forget(guard);
             let _weak = Weak {
                 inner: Some(this.inner),
@@ -855,7 +902,9 @@ impl<T: ?Sized> Arc<T> {
 impl<T: Clone> Arc<T> {
     /// Makes a mutable reference into the given `Arc`.
     ///
-    /// If the value is shared, it is cloned into a new allocation. Unlike the
+    /// If the value is shared, it is cloned into a new allocation. If the
+    /// value is unique but weak references exist, it is *moved* into a new
+    /// allocation (like std), so no destructor is skipped. Unlike the
     /// standard library, cloning may allocate and therefore this method
     /// returns `Result<&mut T, ReserveError>`.
     #[inline]
@@ -872,7 +921,28 @@ impl<T: Clone> Arc<T> {
             let guard = StrongGuard {
                 strong: this.counts().strong,
             };
-            let new = Arc::new_in((**this).clone(), this.alloc)?;
+            // We removed the last strong ref, but there are additional weak
+            // refs remaining. We'll move the contents to a new allocation
+            // without dropping them, exactly like std: the old allocation is
+            // freed by the last `Weak` without running `T::drop`, which is
+            // only correct if the value was *moved* out bytewise rather than
+            // cloned (a clone would leak the old value's owned resources).
+            // SAFETY: `T` is sized.
+            let (inner, offset) =
+                unsafe { allocate_inner(core::alloc::Layout::new::<T>(), this.alloc, 1, 1)? };
+            // SAFETY: the new allocation has room for a `T` at `offset`; the
+            // move leaves the old payload as moved-out bytes that are never
+            // dropped (the last `Weak` frees the allocation raw).
+            let new = unsafe {
+                let dst = inner.as_ptr().cast::<u8>().add(offset);
+                ptr::copy_nonoverlapping(this.data.as_ptr().cast::<u8>(), dst, size_of::<T>());
+                let data = NonNull::new_unchecked(dst.cast::<T>());
+                Arc {
+                    inner,
+                    data,
+                    alloc: this.alloc,
+                }
+            };
             mem::forget(guard);
 
             let _weak = Weak {
