@@ -31,6 +31,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-fuzz-
 
+      # Prebuilt cargo-fuzz binaries are often linked against musl and default
+      # to that target, but the AddressSanitizer runtime is incompatible with a
+      # statically linked libc. Build the fuzz target for the GNU host instead.
       - name: Fuzz collection operation sequences
         working-directory: fuzz
-        run: cargo +nightly fuzz run collections -- -max_total_time=60 -rss_limit_mb=2048
+        run: >-
+          cargo +nightly fuzz run collections
+          --target x86_64-unknown-linux-gnu
+          -- -max_total_time=60 -rss_limit_mb=2048
