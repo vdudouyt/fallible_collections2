@@ -63,6 +63,8 @@ Example:
 let vec = Box::new_in(x, allocator)?;
 ```
 
+Constructors defaulting to global allocator (e.g. ``Vec::new()`` / ``Box::new()?``) are not supported at all - although I may reconsider that in further releases.
+
 ### Rule 3
 Any operations that may trigger allocations or be failed due to any other reason have fallible APIs.
 
@@ -70,3 +72,6 @@ Example:
 ```rust
 vec.push(x)?;
 ```
+I have deliberately chosen not to follow the core library's ``try_`` naming convention for depicting fallible operations as infallible operations, with an exception to the one that truly can't fail, are not supported (and never will be supported) by this crate in any way.
+
+As you're probably already familiar with the core library, there's probably nothing more to know about. If you still have any questions, please don't hesistate to contact me.
