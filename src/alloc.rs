@@ -189,16 +189,13 @@ unsafe impl Allocator for Alloc {
         }
         let base_ptr = base.cast::<u8>();
         let base_addr = base_ptr as usize;
-        // A `malloc` result beyond `isize::MAX` cannot be dereferenced anyway;
-        // free it and report failure instead of risking wrapped arithmetic.
-        let data_addr = if base_addr > isize::MAX as usize {
-            None
-        } else {
-            base_addr
-                .checked_add(HEADER)
-                .and_then(|n| n.checked_add(layout.align() - 1))
-                .map(|n| n & !(layout.align() - 1))
-        };
+        // Addresses above `isize::MAX` are perfectly usable pointers (32-bit
+        // allocators commonly hand them out); only the *size* of an object is
+        // limited to `isize::MAX`. Guard against address-space wrap instead.
+        let data_addr = base_addr
+            .checked_add(HEADER)
+            .and_then(|n| n.checked_add(layout.align() - 1))
+            .map(|n| n & !(layout.align() - 1));
         let Some(data_addr) = data_addr else {
             // SAFETY: `base` is a live allocation from this allocator.
             unsafe { self.dealloc(base) };
