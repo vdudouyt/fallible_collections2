@@ -15,7 +15,6 @@
 
 use std::cell::Cell;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
 use fallible_collections2::alloc::Alloc;
 use fallible_collections2::vec_deque::VecDeque;
@@ -190,27 +189,35 @@ fn pattern_remove_matches_still_works() {
 // skipping any destructor.
 // ---------------------------------------------------------------------------
 
-static ALIVE: AtomicIsize = AtomicIsize::new(0);
+// Keep the counter per test thread: these tests run in parallel, and a shared
+// counter would let one test observe another test's creations/drops.
+thread_local! {
+    static ALIVE: Cell<isize> = const { Cell::new(0) };
+}
+
+fn alive() -> isize {
+    ALIVE.with(Cell::get)
+}
 
 #[derive(Clone)]
 struct Tracked;
 
 impl Tracked {
     fn new() -> Self {
-        ALIVE.fetch_add(1, SeqCst);
+        ALIVE.with(|c| c.set(c.get() + 1));
         Tracked
     }
 }
 
 impl Drop for Tracked {
     fn drop(&mut self) {
-        ALIVE.fetch_sub(1, SeqCst);
+        ALIVE.with(|c| c.set(c.get() - 1));
     }
 }
 
 #[test]
 fn arc_make_mut_weak_branch_moves_value() {
-    ALIVE.store(0, SeqCst);
+    ALIVE.with(|c| c.set(0));
     let mut a = Arc::new_in(Tracked::new(), Alloc::SYSTEM).unwrap();
     let weak = Arc::downgrade(&a);
     *Arc::<Tracked>::make_mut(&mut a).unwrap() = Tracked::new();
@@ -218,7 +225,7 @@ fn arc_make_mut_weak_branch_moves_value() {
     drop(weak);
     // If the old value had been cloned instead of moved, one `Tracked`
     // instance would never be dropped and `ALIVE` would be 1.
-    assert_eq!(ALIVE.load(SeqCst), 0);
+    assert_eq!(alive(), 0);
 }
 
 /// `Tracked` inside an over-aligned wrapper: exercises the header-based
@@ -229,25 +236,25 @@ struct OverAligned(Tracked);
 
 #[test]
 fn arc_make_mut_weak_branch_overaligned() {
-    ALIVE.store(0, SeqCst);
+    ALIVE.with(|c| c.set(0));
     let mut a = Arc::new_in(OverAligned(Tracked::new()), Alloc::SYSTEM).unwrap();
     let weak = Arc::downgrade(&a);
     let r = Arc::<OverAligned>::make_mut(&mut a).unwrap();
     assert_eq!((r as *const OverAligned).addr() % 64, 0);
     drop(a);
     drop(weak);
-    assert_eq!(ALIVE.load(SeqCst), 0);
+    assert_eq!(alive(), 0);
 }
 
 #[test]
 fn arc_make_mut_weak_branch_moves_slice() {
-    ALIVE.store(0, SeqCst);
+    ALIVE.with(|c| c.set(0));
     let mut a = Arc::from_array_in([Tracked::new(), Tracked::new()], Alloc::SYSTEM).unwrap();
     let weak = Arc::downgrade(&a);
     Arc::<[Tracked]>::make_mut(&mut a).unwrap()[0] = Tracked::new();
     drop(a);
     drop(weak);
-    assert_eq!(ALIVE.load(SeqCst), 0);
+    assert_eq!(alive(), 0);
 }
 
 #[test]
@@ -321,6 +328,7 @@ fn btree_compact_success_roundtrip() {
 #[cfg(not(miri))]
 mod thread_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
     #[repr(align(4096))]
     #[derive(Clone, Copy)]
