@@ -15,8 +15,8 @@ I hope some day this (or any other acceptable solution) will become a part of Ru
 * Supports ``new_in()`` API
 
 ## Usage
+### Rule 1
 Structs that do not trigger any allocations during construction have infallible constructors:
-
 * ``Vec::new_in()``
 * ``VecDeque::new_in()``
 * ``BinaryHeap::new_in()``
@@ -34,6 +34,7 @@ Example:
 let vec = Vec::new_in(allocator);
 ```
 
+### Rule 2
 Structs that trigger allocations during construction have fallible constructors:
 * ``Vec::with_capacity_in()``
 * ``VecDeque::with_capacity_in()``
@@ -62,7 +63,10 @@ Example:
 let vec = Box::new_in(x, allocator)?;
 ```
 
-Any operations that may trigger allocations or be failed due to any other reason have fallible APIs. Example:
+### Rule 3
+Any operations that may trigger allocations or be failed due to any other reason have fallible APIs.
+
+Example:
 ```rust
 vec.push(x)?;
 ```
