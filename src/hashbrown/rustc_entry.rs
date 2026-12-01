@@ -1,8 +1,8 @@
 use self::RustcEntry::*;
-use crate::TryReserveError;
-use crate::alloc::{Allocator, Global};
-use crate::map::{Drain, HashMap, IntoIter, Iter, IterMut, make_hash, make_hasher};
-use crate::raw::{Bucket, RawTable};
+use crate::hashbrown::TryReserveError;
+use crate::hashbrown::alloc::{Allocator, Global};
+use crate::hashbrown::map::{Drain, HashMap, IntoIter, Iter, IterMut, make_hash, make_hasher};
+use crate::hashbrown::raw::{Bucket, RawTable};
 use core::fmt::{self, Debug};
 use core::hash::{BuildHasher, Hash};
 use core::mem;

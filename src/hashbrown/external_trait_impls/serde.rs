@@ -11,14 +11,14 @@ mod size_hint {
 }
 
 mod map {
-    use crate::alloc::Allocator;
+    use crate::hashbrown::alloc::Allocator;
     use core::fmt;
     use core::hash::{BuildHasher, Hash};
     use core::marker::PhantomData;
     use serde_core::de::{Deserialize, Deserializer, MapAccess, Visitor};
     use serde_core::ser::{Serialize, Serializer};
 
-    use crate::HashMap;
+    use crate::hashbrown::HashMap;
 
     use super::size_hint;
 
@@ -97,14 +97,14 @@ mod map {
 }
 
 mod set {
-    use crate::alloc::Allocator;
+    use crate::hashbrown::alloc::Allocator;
     use core::fmt;
     use core::hash::{BuildHasher, Hash};
     use core::marker::PhantomData;
     use serde_core::de::{Deserialize, Deserializer, SeqAccess, Visitor};
     use serde_core::ser::{Serialize, Serializer};
 
-    use crate::HashSet;
+    use crate::hashbrown::HashSet;
 
     use super::size_hint;
 

@@ -1,7 +1,7 @@
 //! Fallible port of `std::collections::HashMap` from Rust 1.99.0.
 //!
-//! The storage is the exact hashbrown SwissTable implementation vendored in
-//! `vendor/hashbrown` (the version pinned by Rust 1.99.0), rewired to the
+//! The storage is the exact hashbrown SwissTable implementation embedded in
+//! `src/hashbrown` (the version pinned by Rust 1.99.0), rewired to the
 //! size-only [`Alloc`] through an `allocator-api2` adapter. Every operation
 //! that can allocate or reallocate returns [`ReserveError`]:
 //!
@@ -33,15 +33,15 @@ use core::borrow::Borrow;
 use core::fmt;
 use core::hash::{BuildHasher, Hash};
 
-use hashbrown::TryReserveError as HashbrownReserveError;
-use hashbrown::hash_map as base;
+use crate::hashbrown::TryReserveError as HashbrownReserveError;
+use crate::hashbrown::hash_map as base;
 
 use crate::alloc::Alloc;
 use crate::raw_vec::ReserveError;
 
 /// Re-export of hashbrown's default (foldhash-based) hash builder, which is
 /// used as the default hasher for [`HashMap`].
-pub use hashbrown::DefaultHashBuilder;
+pub use crate::hashbrown::DefaultHashBuilder;
 
 /// A deterministic hasher equivalent in role to `std::hash::DefaultHasher`.
 ///

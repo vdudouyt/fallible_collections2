@@ -1,7 +1,7 @@
-use crate::Equivalent;
-use crate::alloc::{Allocator, Global};
-use crate::map::{HashMap, equivalent, make_hash, make_hasher};
-use crate::raw::{Bucket, RawTable};
+use crate::hashbrown::Equivalent;
+use crate::hashbrown::alloc::{Allocator, Global};
+use crate::hashbrown::map::{HashMap, equivalent, make_hash, make_hasher};
+use crate::hashbrown::raw::{Bucket, RawTable};
 use core::fmt::{self, Debug};
 use core::hash::{BuildHasher, Hash};
 use core::mem;
@@ -222,7 +222,7 @@ pub struct RawEntryBuilderMut<'a, K, V, S, A: Allocator = Global> {
 ///
 /// This is a lower-level version of [`Entry`].
 ///
-/// [`Entry`]: crate::hash_map::Entry
+/// [`Entry`]: crate::hashbrown::hash_map::Entry
 ///
 /// This `enum` is constructed through the [`raw_entry_mut`] method on [`HashMap`],
 /// then calling one of the methods of that [`RawEntryBuilderMut`].

@@ -1,8 +1,8 @@
 //! Rayon extensions for `HashTable`.
 
 use super::raw::{RawIntoParIter, RawParDrain, RawParIter};
-use crate::HashTable;
-use crate::alloc::{Allocator, Global};
+use crate::hashbrown::HashTable;
+use crate::hashbrown::alloc::{Allocator, Global};
 use core::fmt;
 use core::marker::PhantomData;
 use rayon::iter::plumbing::UnindexedConsumer;
@@ -207,11 +207,11 @@ impl<'a, T: Send, A: Allocator> IntoParallelIterator for &'a mut HashTable<T, A>
 #[cfg(test)]
 mod test_par_table {
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use stdalloc::vec::Vec;
+    use crate::hashbrown::stdalloc::vec::Vec;
 
     use rayon::prelude::*;
 
-    use crate::{DefaultHashBuilder, hash_map::make_hash, hash_table::HashTable};
+    use crate::hashbrown::{DefaultHashBuilder, hash_map::make_hash, hash_table::HashTable};
 
     #[test]
     fn test_iterate() {

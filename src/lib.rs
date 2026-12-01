@@ -17,6 +17,10 @@
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
+// The embedded hashbrown source still contains cfg switches for features
+// (`nightly`, `rayon`, `serde`, ...) that this crate intentionally does not
+// expose.
+#![allow(unexpected_cfgs)]
 
 pub mod alloc;
 pub mod arc;
@@ -29,6 +33,8 @@ pub mod env;
 pub mod ffi;
 pub mod fs;
 mod hash;
+#[allow(unused_imports)]
+mod hashbrown;
 pub mod hash_map;
 pub mod hash_set;
 pub mod linked_list;

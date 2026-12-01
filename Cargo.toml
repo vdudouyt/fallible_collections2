@@ -4,12 +4,42 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[lib]
+# The embedded hashbrown sources in `src/hashbrown` contain documentation
+# examples written against the `hashbrown` crate name. They are exercised by
+# the standalone test package in `vendor/hashbrown` instead.
+doctest = false
+
 [dependencies]
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
-hashbrown = { version = "0.17.1", path = "vendor/hashbrown", features = ["rustc-internal-api"] }
+equivalent = { version = "1.0", default-features = false }
+foldhash = { version = "0.2.0", default-features = false }
 libc = "0.2"
-loom = { version = "0.7", optional = true }
+
+[dev-dependencies]
+# Used by `tests/loom_arc.rs`. Arc/Weak use `core` atomics, so this only
+# provides loom's thread scheduler for the tests.
+loom = "0.7"
+# Used by the unit tests of the embedded hashbrown implementation.
+rand = { version = "0.9.0", features = ["small_rng"] }
 
 [features]
-# Compiles Arc/Weak with loom's atomics for `tests/loom_arc.rs`.
-loom = ["dep:loom"]
+# The hashbrown implementation embedded in `src/hashbrown` keeps upstream's
+# feature switches. These are enabled by default; the crate is not supported
+# with `default-features = false`.
+default = [
+    "default-hasher",
+    "inline-more",
+    "allocator-api2",
+    "equivalent",
+    "raw-entry",
+    "rustc-internal-api",
+]
+default-hasher = []
+inline-more = []
+allocator-api2 = []
+equivalent = []
+raw-entry = []
+rustc-internal-api = []
+# Enables `tests/loom_arc.rs`.
+loom = []

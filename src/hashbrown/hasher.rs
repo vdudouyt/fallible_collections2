@@ -5,7 +5,7 @@ use {
 };
 
 /// Default hash builder for the `S` type parameter of
-/// [`HashMap`](crate::HashMap) and [`HashSet`](crate::HashSet).
+/// [`HashMap`](crate::hashbrown::HashMap) and [`HashSet`](crate::hashbrown::HashSet).
 ///
 /// This only implements `BuildHasher` when the "default-hasher" crate feature
 /// is enabled; otherwise it just serves as a placeholder, and a custom `S` type
@@ -28,7 +28,7 @@ impl BuildHasher for DefaultHashBuilder {
     }
 }
 
-/// Default hasher for [`HashMap`](crate::HashMap) and [`HashSet`](crate::HashSet).
+/// Default hasher for [`HashMap`](crate::hashbrown::HashMap) and [`HashSet`](crate::hashbrown::HashSet).
 #[cfg(feature = "default-hasher")]
 #[derive(Clone)]
 pub struct DefaultHasher {

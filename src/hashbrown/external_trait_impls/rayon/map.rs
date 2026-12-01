@@ -1,8 +1,8 @@
 //! Rayon extensions for `HashMap`.
 
 use super::raw::{RawIntoParIter, RawParDrain, RawParIter};
-use crate::HashMap;
-use crate::alloc::{Allocator, Global};
+use crate::hashbrown::HashMap;
+use crate::hashbrown::alloc::{Allocator, Global};
 use core::fmt;
 use core::hash::{BuildHasher, Hash};
 use core::marker::PhantomData;
@@ -458,11 +458,11 @@ where
 mod test_par_map {
     use core::hash::{Hash, Hasher};
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use stdalloc::vec::Vec;
+    use crate::hashbrown::stdalloc::vec::Vec;
 
     use rayon::prelude::*;
 
-    use crate::HashMap;
+    use crate::hashbrown::HashMap;
 
     struct Droppable<'a> {
         k: usize,

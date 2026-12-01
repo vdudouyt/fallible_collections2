@@ -1,7 +1,7 @@
-use crate::TryReserveError;
-use crate::control::{BitMaskIter, Group, Tag, TagSliceExt};
-use crate::scopeguard::{ScopeGuard, guard};
-use crate::util::{invalid_mut, likely, unlikely};
+use crate::hashbrown::TryReserveError;
+use crate::hashbrown::control::{BitMaskIter, Group, Tag, TagSliceExt};
+use crate::hashbrown::scopeguard::{ScopeGuard, guard};
+use crate::hashbrown::util::{invalid_mut, likely, unlikely};
 use core::array;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
@@ -9,11 +9,11 @@ use core::mem;
 use core::ptr;
 use core::ptr::NonNull;
 use core::slice;
-use stdalloc::alloc::{Layout, handle_alloc_error};
+use crate::hashbrown::stdalloc::alloc::{Layout, handle_alloc_error};
 
 #[cfg(test)]
-use crate::alloc::AllocError;
-use crate::alloc::{Allocator, Global, do_alloc};
+use crate::hashbrown::alloc::AllocError;
+use crate::hashbrown::alloc::{Allocator, Global, do_alloc};
 
 #[inline]
 unsafe fn offset_from<T>(to: *const T, from: *const T) -> usize {
@@ -1625,7 +1625,7 @@ impl RawTableInner {
     ///
     /// See also [`Allocator`] API for other safety concerns.
     ///
-    /// [`Allocator`]: stdalloc::alloc::Allocator
+    /// [`Allocator`]: crate::hashbrown::stdalloc::alloc::Allocator
     #[cfg_attr(feature = "inline-more", inline)]
     unsafe fn new_uninitialized<A>(
         alloc: &A,
@@ -1722,7 +1722,7 @@ impl RawTableInner {
     /// All the control bytes are initialized with the [`Tag::EMPTY`] bytes.
     ///
     /// [`fallible_with_capacity`]: RawTableInner::fallible_with_capacity
-    /// [`abort`]: stdalloc::abort::handle_alloc_error
+    /// [`abort`]: crate::hashbrown::stdalloc::abort::handle_alloc_error
     fn with_capacity<A>(alloc: &A, table_layout: TableLayout, capacity: usize) -> Self
     where
         A: Allocator,
@@ -2755,7 +2755,7 @@ impl RawTableInner {
         table_layout: TableLayout,
         capacity: usize,
         fallibility: Fallibility,
-    ) -> Result<crate::scopeguard::ScopeGuard<Self, impl FnMut(&mut Self) + 'a>, TryReserveError>
+    ) -> Result<crate::hashbrown::scopeguard::ScopeGuard<Self, impl FnMut(&mut Self) + 'a>, TryReserveError>
     where
         A: Allocator,
     {
@@ -3170,8 +3170,8 @@ impl RawTableInner {
     /// See also [`GlobalAlloc::dealloc`] or [`Allocator::deallocate`] for more  information.
     ///
     /// [`Undefined Behavior`]: https://doc.rust-lang.org/reference/behavior-considered-undefined.html
-    /// [`GlobalAlloc::dealloc`]: stdalloc::alloc::GlobalAlloc::dealloc
-    /// [`Allocator::deallocate`]: stdalloc::alloc::Allocator::deallocate
+    /// [`GlobalAlloc::dealloc`]: crate::hashbrown::stdalloc::alloc::GlobalAlloc::dealloc
+    /// [`Allocator::deallocate`]: crate::hashbrown::stdalloc::alloc::Allocator::deallocate
     #[inline]
     unsafe fn free_buckets<A>(&mut self, alloc: &A, table_layout: TableLayout)
     where
@@ -3202,8 +3202,8 @@ impl RawTableInner {
     /// See also [`GlobalAlloc::dealloc`] or [`Allocator::deallocate`] for more  information.
     ///
     /// [`undefined behavior`]: https://doc.rust-lang.org/reference/behavior-considered-undefined.html
-    /// [`GlobalAlloc::dealloc`]: stdalloc::GlobalAlloc::dealloc
-    /// [`Allocator::deallocate`]: stdalloc::Allocator::deallocate
+    /// [`GlobalAlloc::dealloc`]: crate::hashbrown::stdalloc::GlobalAlloc::dealloc
+    /// [`Allocator::deallocate`]: crate::hashbrown::stdalloc::Allocator::deallocate
     #[inline]
     unsafe fn allocation_info(&self, table_layout: TableLayout) -> (NonNull<u8>, Layout) {
         debug_assert!(
@@ -4492,7 +4492,7 @@ mod test_map {
     /// AN UNINITIALIZED TABLE DURING THE DROP
     #[test]
     fn test_drop_uninitialized() {
-        use stdalloc::vec::Vec;
+        use crate::hashbrown::stdalloc::vec::Vec;
 
         let table = unsafe {
             // SAFETY: The `buckets` is power of two and we're not
@@ -4507,7 +4507,7 @@ mod test_map {
     /// ARE ZERO, EVEN IF WE HAVE `FULL` CONTROL BYTES.
     #[test]
     fn test_drop_zero_items() {
-        use stdalloc::vec::Vec;
+        use crate::hashbrown::stdalloc::vec::Vec;
         unsafe {
             // SAFETY: The `buckets` is power of two and we're not
             // trying to actually use the returned RawTable.
@@ -4556,8 +4556,8 @@ mod test_map {
         use super::{AllocError, Allocator, Global};
         use core::sync::atomic::{AtomicI8, Ordering};
         use std::thread;
-        use stdalloc::sync::Arc;
-        use stdalloc::vec::Vec;
+        use crate::hashbrown::stdalloc::sync::Arc;
+        use crate::hashbrown::stdalloc::vec::Vec;
 
         struct MyAllocInner {
             drop_count: Arc<AtomicI8>,

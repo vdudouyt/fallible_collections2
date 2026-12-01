@@ -1,8 +1,8 @@
 //! Rayon extensions for `HashSet`.
 
 use super::map;
-use crate::HashSet;
-use crate::alloc::{Allocator, Global};
+use crate::hashbrown::HashSet;
+use crate::hashbrown::alloc::{Allocator, Global};
 use core::hash::{BuildHasher, Hash};
 use rayon::iter::plumbing::UnindexedConsumer;
 use rayon::iter::{FromParallelIterator, IntoParallelIterator, ParallelExtend, ParallelIterator};
@@ -387,11 +387,11 @@ where
 #[cfg(test)]
 mod test_par_set {
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use stdalloc::vec::Vec;
+    use crate::hashbrown::stdalloc::vec::Vec;
 
     use rayon::prelude::*;
 
-    use crate::HashSet;
+    use crate::hashbrown::HashSet;
 
     #[test]
     fn test_disjoint() {

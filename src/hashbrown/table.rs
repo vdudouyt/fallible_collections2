@@ -1,6 +1,6 @@
 use core::{fmt, iter::FusedIterator, marker::PhantomData, ptr::NonNull};
 
-use crate::{
+use crate::hashbrown::{
     TryReserveError,
     alloc::{Allocator, Global},
     control::Tag,
@@ -839,7 +839,7 @@ where
     /// in case of allocation error. Use [`try_reserve`](HashTable::try_reserve) instead
     /// if you want to handle memory allocation failure.
     ///
-    /// [`abort`]: stdalloc::alloc::handle_alloc_error
+    /// [`abort`]: crate::hashbrown::stdalloc::alloc::handle_alloc_error
     ///
     /// # Examples
     ///
@@ -2713,7 +2713,7 @@ where
 /// [variance]: https://doc.rust-lang.org/stable/reference/subtyping.html#r-subtyping.variance
 /// [covariant]: https://doc.rust-lang.org/stable/reference/subtyping.html#r-subtyping.variance.covariant
 /// [invariant]: https://doc.rust-lang.org/stable/reference/subtyping.html#r-subtyping.variance.invariant
-/// [`hash_map::IterMut`]: crate::hash_map::IterMut
+/// [`hash_map::IterMut`]: crate::hashbrown::hash_map::IterMut
 /// [`unsafe_iter`]: HashTable::unsafe_iter
 ///
 /// ```rust

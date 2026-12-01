@@ -1,5 +1,5 @@
-use stdalloc::collections::LinkedList;
-use stdalloc::vec::Vec;
+use crate::hashbrown::stdalloc::collections::LinkedList;
+use crate::hashbrown::stdalloc::vec::Vec;
 
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 

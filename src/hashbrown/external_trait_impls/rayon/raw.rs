@@ -1,6 +1,6 @@
-use crate::alloc::{Allocator, Global};
-use crate::raw::{Bucket, RawIter, RawIterRange, RawTable};
-use crate::scopeguard::guard;
+use crate::hashbrown::alloc::{Allocator, Global};
+use crate::hashbrown::raw::{Bucket, RawIter, RawIterRange, RawTable};
+use crate::hashbrown::scopeguard::guard;
 use core::marker::PhantomData;
 use core::mem;
 use core::ptr::NonNull;

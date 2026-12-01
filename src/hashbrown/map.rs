@@ -1,6 +1,6 @@
-use crate::alloc::{Allocator, Global};
-use crate::raw::{Bucket, RawDrain, RawExtractIf, RawIntoIter, RawIter, RawTable};
-use crate::{DefaultHashBuilder, Equivalent, TryReserveError};
+use crate::hashbrown::alloc::{Allocator, Global};
+use crate::hashbrown::raw::{Bucket, RawDrain, RawExtractIf, RawIntoIter, RawIter, RawTable};
+use crate::hashbrown::{DefaultHashBuilder, Equivalent, TryReserveError};
 use core::borrow::Borrow;
 use core::fmt::{self, Debug};
 use core::hash::{BuildHasher, Hash};
@@ -8,10 +8,10 @@ use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem;
 use core::ops::Index;
-use stdalloc::borrow::ToOwned;
+use crate::hashbrown::stdalloc::borrow::ToOwned;
 
 #[cfg(feature = "raw-entry")]
-pub use crate::raw_entry::*;
+pub use crate::hashbrown::raw_entry::*;
 
 /// A hash map implemented with quadratic probing and SIMD lookup.
 ///
@@ -1062,7 +1062,7 @@ where
     /// in case of allocation error. Use [`try_reserve`](HashMap::try_reserve) instead
     /// if you want to handle memory allocation failure.
     ///
-    /// [`abort`]: stdalloc::alloc::handle_alloc_error
+    /// [`abort`]: crate::hashbrown::stdalloc::alloc::handle_alloc_error
     ///
     /// # Examples
     ///
@@ -5091,7 +5091,7 @@ mod test_map {
     use super::Entry::{Occupied, Vacant};
     use super::EntryRef;
     use super::HashMap;
-    use crate::alloc::{AllocError, Allocator, Global};
+    use crate::hashbrown::alloc::{AllocError, Allocator, Global};
     use core::alloc::Layout;
     use core::ptr::NonNull;
     use core::sync::atomic::{AtomicI8, Ordering};
@@ -5099,8 +5099,8 @@ mod test_map {
     use std::borrow::ToOwned;
     use std::cell::RefCell;
     use std::vec::Vec;
-    use stdalloc::string::String;
-    use stdalloc::sync::Arc;
+    use crate::hashbrown::stdalloc::string::String;
+    use crate::hashbrown::stdalloc::sync::Arc;
 
     #[test]
     fn test_zero_capacities() {
@@ -6331,7 +6331,7 @@ mod test_map {
     #[test]
     #[cfg_attr(miri, ignore)] // FIXME: no OOM signalling (https://github.com/rust-lang/miri/issues/613)
     fn test_try_reserve() {
-        use crate::TryReserveError::{AllocError, CapacityOverflow};
+        use crate::hashbrown::TryReserveError::{AllocError, CapacityOverflow};
 
         const MAX_ISIZE: usize = isize::MAX as usize;
 
@@ -6469,7 +6469,7 @@ mod test_map {
     #[test]
     #[should_panic = "panic in clone"]
     fn test_clone_from_memory_leaks() {
-        use stdalloc::vec::Vec;
+        use crate::hashbrown::stdalloc::vec::Vec;
 
         struct CheckedClone {
             panic_in_clone: bool,
@@ -6630,7 +6630,7 @@ mod test_map {
         A: Allocator,
         T: PartialEq + core::fmt::Debug,
     {
-        use crate::scopeguard::guard;
+        use crate::hashbrown::scopeguard::guard;
 
         let mut map: HashMap<u64, CheckedCloneDrop<T>, _, A> =
             HashMap::with_capacity_in(iter.size_hint().0, alloc);
@@ -6922,7 +6922,7 @@ mod test_map {
 #[cfg(all(test, unix, any(feature = "nightly", feature = "allocator-api2")))]
 mod test_map_with_mmap_allocations {
     use super::HashMap;
-    use crate::raw::prev_pow2;
+    use crate::hashbrown::raw::prev_pow2;
     use core::alloc::Layout;
     use core::ptr::{NonNull, null_mut};
 

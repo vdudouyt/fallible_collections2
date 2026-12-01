@@ -1,4 +1,4 @@
-use crate::{Equivalent, TryReserveError};
+use crate::hashbrown::{Equivalent, TryReserveError};
 use core::cell::UnsafeCell;
 use core::fmt;
 use core::hash::{BuildHasher, Hash};
@@ -6,9 +6,9 @@ use core::iter::{Chain, FusedIterator};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Sub, SubAssign};
 
 use super::map::{self, HashMap, Keys};
-use crate::DefaultHashBuilder;
-use crate::alloc::{Allocator, Global};
-use crate::raw::RawExtractIf;
+use crate::hashbrown::DefaultHashBuilder;
+use crate::hashbrown::alloc::{Allocator, Global};
+use crate::hashbrown::raw::RawExtractIf;
 
 // Future Optimization (FIXME!)
 // =============================
@@ -625,7 +625,7 @@ where
     /// in case of allocation error. Use [`try_reserve`](HashSet::try_reserve) instead
     /// if you want to handle memory allocation failure.
     ///
-    /// [`abort`]: stdalloc::alloc::handle_alloc_error
+    /// [`abort`]: crate::hashbrown::stdalloc::alloc::handle_alloc_error
     ///
     /// # Examples
     ///
@@ -2544,8 +2544,8 @@ fn assert_covariance() {
 #[cfg(test)]
 mod test_set {
     use super::{Equivalent, HashSet};
-    use crate::DefaultHashBuilder;
-    use crate::map::make_hash;
+    use crate::hashbrown::DefaultHashBuilder;
+    use crate::hashbrown::map::make_hash;
     use std::vec::Vec;
 
     #[test]
@@ -2771,7 +2771,7 @@ mod test_set {
 
     #[test]
     fn test_from_map() {
-        let mut a = crate::HashMap::new();
+        let mut a = crate::hashbrown::HashMap::new();
         a.insert(1, ());
         a.insert(2, ());
         a.insert(3, ());

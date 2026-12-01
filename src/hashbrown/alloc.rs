@@ -10,9 +10,9 @@ pub(crate) use self::inner::{Allocator, Global, do_alloc};
 mod inner {
     use core::ptr::NonNull;
     #[cfg(test)]
-    pub(crate) use stdalloc::alloc::AllocError;
-    use stdalloc::alloc::Layout;
-    pub(crate) use stdalloc::alloc::{Allocator, Global};
+    pub(crate) use crate::hashbrown::stdalloc::alloc::AllocError;
+    use crate::hashbrown::stdalloc::alloc::Layout;
+    pub(crate) use crate::hashbrown::stdalloc::alloc::{Allocator, Global};
 
     pub(crate) fn do_alloc<A: Allocator>(alloc: &A, layout: Layout) -> Result<NonNull<[u8]>, ()> {
         match alloc.allocate(layout) {
@@ -34,7 +34,7 @@ mod inner {
     pub(crate) use allocator_api2::alloc::AllocError;
     pub(crate) use allocator_api2::alloc::{Allocator, Global};
     use core::ptr::NonNull;
-    use stdalloc::alloc::Layout;
+    use crate::hashbrown::stdalloc::alloc::Layout;
 
     pub(crate) fn do_alloc<A: Allocator>(alloc: &A, layout: Layout) -> Result<NonNull<[u8]>, ()> {
         match alloc.allocate(layout) {
@@ -55,7 +55,7 @@ mod inner {
 #[cfg(not(any(feature = "nightly", feature = "allocator-api2")))]
 mod inner {
     use core::ptr::NonNull;
-    use stdalloc::alloc::{Layout, alloc, dealloc};
+    use crate::hashbrown::stdalloc::alloc::{Layout, alloc, dealloc};
 
     #[expect(clippy::missing_safety_doc)] // not exposed outside of this crate
     pub unsafe trait Allocator {
