@@ -1,5 +1,6 @@
 [package]
 name = "fallible-collections2"
+description = "A fallible no-panic variant of standard Rust structs (forked from Rust 1.99.0 core library)"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
