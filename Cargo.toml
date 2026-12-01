@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
-hashbrown = { path = "vendor/hashbrown", features = ["rustc-internal-api"] }
+hashbrown = { version = "0.17.1", path = "vendor/hashbrown", features = ["rustc-internal-api"] }
 libc = "0.2"
 loom = { version = "0.7", optional = true }
 
